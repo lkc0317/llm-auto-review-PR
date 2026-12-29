@@ -76,3 +76,51 @@ def fetch_pr_diff(repo: str, pr_number: int, installation_token: str) -> str:
     )
     with urllib.request.urlopen(req, timeout=25) as resp:
         return resp.read().decode("utf-8", errors="replace")
+
+
+def fetch_file_content(
+    repo: str,
+    file_path: str,
+    ref: str,
+    installation_token: str,
+    *,
+    max_bytes: int = 100_000,
+) -> str | None:
+    """Fetch a UTF-8 file from GitHub Contents API at `ref` (best-effort)."""
+    import urllib.error
+    import urllib.parse
+
+    if not (repo and file_path and ref and installation_token):
+        return None
+
+    api_base = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+    quoted_path = urllib.parse.quote(file_path.lstrip("/"), safe="/")
+    quoted_ref = urllib.parse.quote(ref, safe="")
+    url = f"{api_base}/repos/{repo}/contents/{quoted_path}?ref={quoted_ref}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {installation_token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "ai-pr-review-github-app",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, json.JSONDecodeError, ValueError):
+        return None
+
+    if not isinstance(data, dict) or data.get("type") != "file":
+        return None
+    if int(data.get("size") or 0) > max_bytes:
+        return None
+    if data.get("encoding") != "base64":
+        return None
+    raw_b64 = data.get("content") or ""
+    try:
+        return base64.b64decode(raw_b64).decode("utf-8", errors="replace")
+    except ValueError:
+        return None

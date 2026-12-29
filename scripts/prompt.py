@@ -26,6 +26,7 @@ def build_user_prompt(
     language: str = "zh-TW",
     skipped_files: list[str] | None = None,
     truncated_files: list[str] | None = None,
+    extra_context: str = "",
 ) -> str:
     """Build the dynamic user message while keeping SYSTEM_PROMPT untouched."""
     lang_label = (
@@ -43,4 +44,9 @@ def build_user_prompt(
         )
 
     metadata = "\n".join(meta_lines)
-    return f"{metadata}\n\nUnified Git Diff:\n```diff\n{diff_text}\n```"
+    context_section = (
+        f"\n\nAdditional Code Context (Enclosing Functions & 1-level Callers — use to reduce false positives):\n{extra_context}"
+        if extra_context.strip()
+        else ""
+    )
+    return f"{metadata}{context_section}\n\nUnified Git Diff:\n```diff\n{diff_text}\n```"
