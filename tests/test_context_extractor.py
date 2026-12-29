@@ -112,6 +112,25 @@ class TestContextExtractor(unittest.TestCase):
         self.assertIsNone(fetch_file_content("me/demo", "../etc/passwd", "main", "tok"))
         self.assertIsNone(fetch_file_content("me/demo", "a/../../secret.py", "main", "tok"))
 
+    def test_diff_hunk_handles_triple_plus_content_and_decorators(self) -> None:
+        diff = (
+            "diff --git a/app.py b/app.py\n"
+            "--- a/app.py\n"
+            "+++ b/app.py\n"
+            "@@ -1,2 +1,3 @@\n"
+            "+++count\n"
+            "---old\n"
+            " keep\n"
+        )
+        changed = extract_changed_lines_by_file(diff)
+        self.assertEqual(changed, {"app.py": [1]})
+
+        py_src = "@login_required\ndef secret_view():\n    return 1\n"
+        funcs = extract_python_enclosing_function(py_src, [1])
+        self.assertEqual(len(funcs), 1)
+        self.assertEqual(funcs[0][0], "secret_view")
+        self.assertIn("@login_required", funcs[0][1])
+
 
 if __name__ == "__main__":
     unittest.main()

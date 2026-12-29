@@ -24,8 +24,8 @@ _BRACE_FUNC_RE = re.compile(
     r"(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_]\w*)\s*\(|"
     r"(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)\s*[<\(]|"
     r"func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\(|"
-    r"(?:(?:public|private|protected|internal|static|final|async|override|virtual|synchronized)\s+)+"
-    r"(?:[\w<>\[\],.?]+\s+)+([A-Za-z_]\w*)\s*\("
+    r"(?:public|private|protected|internal|static|final|async|override|virtual|synchronized)\s+"
+    r"[\w<>\[\],.?\s]{1,120}\s([A-Za-z_]\w*)\s*\("
     r")"
 )
 _DECL_SKIP_KEYWORDS = frozenset({"def", "function", "fn", "func", "class", "if", "for", "while", "switch", "catch"})
@@ -53,10 +53,10 @@ def extract_changed_lines_by_file(diff_text: str) -> dict[str, list[int]]:
         if current_file is None or new_line <= 0:
             continue
 
-        if raw_line.startswith("+") and not raw_line.startswith("+++"):
+        if raw_line.startswith("+"):
             changed[current_file].append(new_line)
             new_line += 1
-        elif raw_line.startswith("-") and not raw_line.startswith("---"):
+        elif raw_line.startswith("-"):
             continue
         else:
             new_line += 1
@@ -80,19 +80,23 @@ def extract_python_enclosing_function(source: str, target_lines: list[int]) -> l
 
     found: dict[tuple[int, int], tuple[str, str]] = {}
     for line_no in target_lines:
+        def _func_start(f: ast.FunctionDef | ast.AsyncFunctionDef) -> int:
+            return min([f.lineno] + [d.lineno for d in f.decorator_list])
+
         candidates = [
             f
             for f in funcs
-            if f.lineno <= line_no <= (getattr(f, "end_lineno", f.lineno) or f.lineno)
+            if _func_start(f) <= line_no <= (getattr(f, "end_lineno", f.lineno) or f.lineno)
         ]
         if not candidates:
             continue
         # Pick innermost (smallest span) enclosing function
-        inner = min(candidates, key=lambda f: ((getattr(f, "end_lineno", f.lineno) or f.lineno) - f.lineno))
+        inner = min(candidates, key=lambda f: ((getattr(f, "end_lineno", f.lineno) or f.lineno) - _func_start(f)))
+        start_no = _func_start(inner)
         end_no = getattr(inner, "end_lineno", inner.lineno) or inner.lineno
-        key = (inner.lineno, end_no)
+        key = (start_no, end_no)
         if key not in found:
-            snippet = "\n".join(src_lines[inner.lineno - 1 : end_no])
+            snippet = "\n".join(src_lines[start_no - 1 : end_no])
             found[key] = (inner.name, snippet)
 
     return [found[k] for k in sorted(found.keys())]
@@ -108,6 +112,8 @@ def extract_brace_enclosing_function(source: str, target_lines: list[int]) -> li
     blocks: list[tuple[int, int, str]] = []
 
     for idx, line in enumerate(src_lines):
+        if len(line) > 300:
+            continue
         match = _BRACE_FUNC_RE.match(line)
         if not match:
             continue
