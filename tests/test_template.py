@@ -39,6 +39,17 @@ class TestSamTemplate(unittest.TestCase):
         self.assertIn("AttributeName: ttl", self.content)
         self.assertIn("DailyReviewLimit:", self.content)
         self.assertIn("dynamodb:UpdateItem", self.content)
+        self.assertIn("dynamodb:Query", self.content)
+
+    def test_dashboard_s3_private_and_cloudfront_oac(self) -> None:
+        self.assertIn("AWS::S3::Bucket", self.content)
+        self.assertIn("BlockPublicAcls: true", self.content)
+        self.assertIn("BlockPublicPolicy: true", self.content)
+        self.assertIn("AWS::CloudFront::OriginAccessControl", self.content)
+        self.assertIn("AWS::CloudFront::Distribution", self.content)
+        self.assertIn("ViewerProtocolPolicy: redirect-to-https", self.content)
+        self.assertIn("s3:PutObject", self.content)
+        self.assertIn("dashboard.json", self.content)
 
 
 if __name__ == "__main__":

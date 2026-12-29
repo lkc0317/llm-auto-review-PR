@@ -5,8 +5,10 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from backend.dashboard import publish_dashboard_json
 from backend.db import (
     DEFAULT_DAILY_REVIEW_LIMIT,
+    _get_table,
     check_and_increment_daily_limit,
     claim_review_dedup,
     record_finops,
@@ -54,6 +56,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     pr_number = int(event.get("pr_number") or 0)
     installation_id = int(event.get("installation_id") or 0)
     head_sha = str(event.get("head_sha") or "").strip()
+    is_private = bool(event.get("is_private", False))
     if not (repo and pr_number and installation_id):
         return {"status": "skipped", "reason": "invalid_job_payload"}
 
@@ -136,9 +139,19 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 risk_level=str(review_data.get("risk_level", "LOW")),
                 finding_count=len(review_data.get("findings") or []),
                 redacted_secrets=metrics.redacted_secrets,
+                is_private=is_private,
             )
+            bucket_name = os.environ.get("DASHBOARD_BUCKET", "").strip()
+            table_name = os.environ.get("REVIEW_TABLE_NAME", "").strip()
+            if bucket_name and table_name:
+                publish_dashboard_json(
+                    table=_get_table(table_name),
+                    bucket_name=bucket_name,
+                    daily_used=current_count,
+                    daily_limit=daily_limit,
+                )
         except Exception as db_exc:
-            print(f"[ai-pr-review-worker] FinOps record write failed safely: {type(db_exc).__name__}")
+            print(f"[ai-pr-review-worker] FinOps/dashboard update failed safely: {type(db_exc).__name__}")
 
         print(f"[ai-pr-review-worker] Done {repo}#{pr_number} (daily {current_count}/{daily_limit}): {sync_status}")
         return {"status": "ok", "repo": repo, "pr_number": pr_number, "comment": sync_status}

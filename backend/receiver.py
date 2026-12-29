@@ -89,6 +89,7 @@ def extract_review_job(payload: dict[str, Any], event_name: str) -> tuple[dict[s
         "installation_id": int(installation_id),
         "action": action,
         "head_sha": str((pr.get("head") or {}).get("sha") or ""),
+        "is_private": repo.get("private") is True,
     }
     return job, "accepted"
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 from scripts.diff_utils import parse_diff_sections
 
 DEFAULT_CHUNK_CHARS = 8000
-DEFAULT_MAX_CHUNKS = 4
+DEFAULT_MAX_CHUNKS = 6
 _SEVERITY_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
 
 

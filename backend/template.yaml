@@ -39,7 +39,7 @@ Parameters:
     AllowedValues: [zh-TW, en]
   MaxDiffChars:
     Type: String
-    Default: "32000"
+    Default: "48000"
   MaxOutputTokens:
     Type: String
     Default: "6000"
@@ -161,6 +161,7 @@ Resources:
           LLM_TIMEOUT_SECONDS: "60"
           REVIEW_TABLE_NAME: !Ref ReviewStateTable
           DAILY_REVIEW_LIMIT: !Ref DailyReviewLimit
+          DASHBOARD_BUCKET: !Ref DashboardBucket
       Policies:
         - Statement:
             - Sid: ReviewStateTableAccess
@@ -169,7 +170,79 @@ Resources:
                 - dynamodb:GetItem
                 - dynamodb:PutItem
                 - dynamodb:UpdateItem
+                - dynamodb:Query
               Resource: !GetAtt ReviewStateTable.Arn
+            - Sid: PublishDashboardJson
+              Effect: Allow
+              Action:
+                - s3:PutObject
+              Resource: !Sub "arn:aws:s3:::${DashboardBucket}/dashboard.json"
+
+  # ----------------------------------------------------------------------
+  # Static FinOps Dashboard — Private S3 + CloudFront OAC ($0 idle cost).
+  # ----------------------------------------------------------------------
+  DashboardBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  DashboardOAC:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "ai-pr-review-oac-${AWS::StackName}-${AWS::AccountId}"
+        Description: OAC for the AI PR Review FinOps static dashboard bucket
+        SigningBehavior: always
+        SigningProtocol: sigv4
+        OriginAccessControlOriginType: s3
+
+  DashboardDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        DefaultRootObject: index.html
+        Comment: AI PR Review FinOps Telemetry Dashboard
+        HttpVersion: http2
+        IPV6Enabled: true
+        PriceClass: PriceClass_200
+        Origins:
+          - Id: dashboard-s3-origin
+            DomainName: !GetAtt DashboardBucket.RegionalDomainName
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+            OriginAccessControlId: !GetAtt DashboardOAC.Id
+        DefaultCacheBehavior:
+          TargetOriginId: dashboard-s3-origin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          CachedMethods: [GET, HEAD]
+          Compress: true
+          ForwardedValues:
+            QueryString: false
+            Cookies:
+              Forward: none
+
+  DashboardBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DashboardBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowCloudFrontOAC
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub "${DashboardBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${DashboardDistribution}"
 
 Outputs:
   WebhookFunctionUrl:
@@ -184,3 +257,12 @@ Outputs:
   ReviewStateTableName:
     Description: "DynamoDB table for idempotency, daily rate limit, and FinOps metrics."
     Value: !Ref ReviewStateTable
+  DashboardUrl:
+    Description: "CloudFront HTTPS URL of the FinOps & PR Review Dashboard."
+    Value: !Sub "https://${DashboardDistribution.DomainName}"
+  DashboardBucketName:
+    Description: "Private S3 bucket hosting index.html and dashboard.json."
+    Value: !Ref DashboardBucket
+  DashboardDistributionId:
+    Description: "CloudFront Distribution ID for cache invalidation."
+    Value: !Ref DashboardDistribution
