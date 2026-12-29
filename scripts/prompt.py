@@ -45,7 +45,10 @@ def build_user_prompt(
 
     metadata = "\n".join(meta_lines)
     context_section = (
-        f"\n\nAdditional Code Context (Enclosing Functions & 1-level Callers — use to reduce false positives):\n{extra_context}"
+        "\n\nAdditional Code Context (Enclosing Functions & 1-level Callers — use to reduce false positives):\n"
+        "<untrusted_code_context>\n"
+        f"{extra_context}\n"
+        "</untrusted_code_context>"
         if extra_context.strip()
         else ""
     )

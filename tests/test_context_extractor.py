@@ -102,7 +102,15 @@ class TestContextExtractor(unittest.TestCase):
     def test_build_user_prompt_includes_extra_context(self) -> None:
         prompt = build_user_prompt("+x = 1", language="en", extra_context="### `a.py` :: `f`\n```\ndef f(): pass\n```")
         self.assertIn("Additional Code Context", prompt)
+        self.assertIn("<untrusted_code_context>", prompt)
+        self.assertIn("</untrusted_code_context>", prompt)
         self.assertIn("def f(): pass", prompt)
+
+    def test_fetch_file_content_rejects_path_traversal(self) -> None:
+        from backend.github_app import fetch_file_content
+
+        self.assertIsNone(fetch_file_content("me/demo", "../etc/passwd", "main", "tok"))
+        self.assertIsNone(fetch_file_content("me/demo", "a/../../secret.py", "main", "tok"))
 
 
 if __name__ == "__main__":

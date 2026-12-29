@@ -85,16 +85,23 @@ def fetch_file_content(
     installation_token: str,
     *,
     max_bytes: int = 100_000,
+    timeout_s: int = 5,
 ) -> str | None:
     """Fetch a UTF-8 file from GitHub Contents API at `ref` (best-effort)."""
+    import posixpath
     import urllib.error
     import urllib.parse
 
     if not (repo and file_path and ref and installation_token):
         return None
 
+    normalized = posixpath.normpath(file_path.replace("\\", "/").lstrip("/"))
+    if normalized in ("", ".") or normalized.startswith("..") or "/../" in f"/{normalized}/":
+        print(f"[ai-pr-review-worker] Context fetch rejected unsafe path: {file_path}")
+        return None
+
     api_base = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
-    quoted_path = urllib.parse.quote(file_path.lstrip("/"), safe="/")
+    quoted_path = urllib.parse.quote(normalized, safe="/")
     quoted_ref = urllib.parse.quote(ref, safe="")
     url = f"{api_base}/repos/{repo}/contents/{quoted_path}?ref={quoted_ref}"
     req = urllib.request.Request(
@@ -108,9 +115,13 @@ def fetch_file_content(
         method="GET",
     )
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.URLError, json.JSONDecodeError, ValueError):
+    except urllib.error.HTTPError as exc:
+        print(f"[ai-pr-review-worker] Context fetch HTTP {exc.code} for {normalized}")
+        return None
+    except (urllib.error.URLError, json.JSONDecodeError, ValueError) as exc:
+        print(f"[ai-pr-review-worker] Context fetch skipped for {normalized}: {type(exc).__name__}")
         return None
 
     if not isinstance(data, dict) or data.get("type") != "file":
