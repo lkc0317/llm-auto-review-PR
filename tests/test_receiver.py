@@ -54,6 +54,20 @@ class TestReceiver(unittest.TestCase):
         self.assertIsNone(job)
         self.assertEqual(reason, "ignored_action:closed")
 
+        # Draft PR should be skipped to save tokens during repeated pushes
+        base_payload["action"] = "synchronize"
+        base_payload["pull_request"]["draft"] = True
+        job, reason = extract_review_job(base_payload, "pull_request")
+        self.assertIsNone(job)
+        self.assertEqual(reason, "skipped_draft_pr")
+
+        # Clicking "Ready for review" triggers review once
+        base_payload["action"] = "ready_for_review"
+        base_payload["pull_request"]["draft"] = False
+        job, reason = extract_review_job(base_payload, "pull_request")
+        self.assertIsNotNone(job)
+        self.assertEqual(reason, "accepted")
+
     def test_handler_mixed_case_headers_and_async_invoke(self) -> None:
         payload = {
             "action": "synchronize",

@@ -33,6 +33,13 @@ class TestSamTemplate(unittest.TestCase):
         self.assertIn("FunctionUrlConfig:", self.content)
         self.assertIn("lambda:InvokeFunction", self.content)
 
+    def test_dynamodb_free_tier_and_ttl(self) -> None:
+        self.assertIn("AWS::DynamoDB::Table", self.content)
+        self.assertIn("BillingMode: PAY_PER_REQUEST", self.content)
+        self.assertIn("AttributeName: ttl", self.content)
+        self.assertIn("DailyReviewLimit:", self.content)
+        self.assertIn("dynamodb:UpdateItem", self.content)
+
 
 if __name__ == "__main__":
     unittest.main()

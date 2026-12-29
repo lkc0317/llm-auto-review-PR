@@ -42,7 +42,11 @@ Parameters:
     Default: "12000"
   MaxOutputTokens:
     Type: String
-    Default: "3000"
+    Default: "6000"
+  DailyReviewLimit:
+    Type: Number
+    Default: 50
+    Description: "Maximum LLM PR reviews allowed per UTC day (0 disables LLM calls)."
   WorkerReservedConcurrency:
     Type: Number
     Default: 0
@@ -59,6 +63,31 @@ Globals:
     Timeout: 30
 
 Resources:
+  # ----------------------------------------------------------------------
+  # DynamoDB single table:
+  #   * DEDUP#{repo}#{pr}  / SHA#{head_sha}          (TTL: 7 days)
+  #   * RATE#{YYYY-MM-DD}  / COUNTER                 (TTL: 30 days)
+  #   * FINOPS#{YYYY-MM-DD}/ PR#{repo}#{pr}#{sha}    (TTL: 90 days)
+  # ----------------------------------------------------------------------
+  ReviewStateTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: ai-pr-review-state
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
   ReceiverLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -130,6 +159,17 @@ Resources:
           MAX_DIFF_CHARS: !Ref MaxDiffChars
           MAX_OUTPUT_TOKENS: !Ref MaxOutputTokens
           LLM_TIMEOUT_SECONDS: "45"
+          REVIEW_TABLE_NAME: !Ref ReviewStateTable
+          DAILY_REVIEW_LIMIT: !Ref DailyReviewLimit
+      Policies:
+        - Statement:
+            - Sid: ReviewStateTableAccess
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt ReviewStateTable.Arn
 
 Outputs:
   WebhookFunctionUrl:
@@ -141,3 +181,6 @@ Outputs:
   WorkerFunctionArn:
     Description: "Worker Lambda ARN."
     Value: !GetAtt WorkerFunction.Arn
+  ReviewStateTableName:
+    Description: "DynamoDB table for idempotency, daily rate limit, and FinOps metrics."
+    Value: !Ref ReviewStateTable

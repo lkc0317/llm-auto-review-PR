@@ -11,6 +11,7 @@ Strict review rules:
 - Only report issues clearly supported by the diff. Do not hallucinate unseen code.
 - If no meaningful issues exist, return an empty "findings" array and risk_level "LOW".
 - Keep each description and suggestion concise (1-2 sentences max) to keep the JSON compact.
+- Return at most 8 highest-signal findings ordered by severity.
 - Return ONLY a valid JSON object matching this exact schema (no markdown fences, no extra text):
 {
   "summary": "1-2 sentence executive summary of the changes and main risk.",
