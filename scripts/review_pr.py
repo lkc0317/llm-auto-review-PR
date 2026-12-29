@@ -37,7 +37,7 @@ from scripts.secret_scrubber import scrub_secrets
 COMMENT_MARKER = "<!-- ai-pr-review -->"
 DEFAULT_BASE_URL = "https://api.deepseek.com"
 DEFAULT_MODEL = "deepseek-flash"
-DEFAULT_MAX_DIFF_CHARS = 32000
+DEFAULT_MAX_DIFF_CHARS = 48000
 DEFAULT_MAX_OUTPUT_TOKENS = 6000
 DEFAULT_TIMEOUT_SECONDS = 45
 
