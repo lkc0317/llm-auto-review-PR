@@ -5,7 +5,8 @@
 > 輕量、廠商無關（Vendor-agnostic）、可近乎零月費運行的 **AI 自動 PR 程式碼審查平台**。  
 > 同一套解耦 Python 核心同時支援 **GitHub Actions（單 Repo）** 與 **GitHub App + AWS Lambda 雙函式非同步架構（全帳號 Public + Private Repos）**。
 
-> 🤖 **給其他 AI Agent / 跨專案參考**：請先閱讀 [docs/AGENT_PR_GUIDE.md](docs/AGENT_PR_GUIDE.md)。
+> 🤖 **給其他 AI Agent / 跨專案參考**：請先閱讀 [docs/AGENT_PR_GUIDE.md](docs/AGENT_PR_GUIDE.md)。  
+> 📊 **Eval 基準報告（Diff-Only vs Context-Aware）**：見 [docs/EVAL_REPORT.md](docs/EVAL_REPORT.md)。
 
 ---
 
@@ -45,9 +46,9 @@ flowchart LR
 
 | PR | 測試類型 | 風險等級 | 審查結果 | 耗時 | Input / Cache Hit | Output | 預估成本 (USD) |
 |---|---|---|---|---:|---:|---:|---:|
-| [PR #1](https://github.com/lkc0317/llm-auto-review-PR/pull/1) | 刻意埋漏洞 | 🔴 CRITICAL | 命中 **5 / 5** 漏洞（2× SQLi、硬編碼日誌 token、非原子競態、負數提款漏洞） | 9.56s | 809 / **384** | 860 | **`$0.000581`** (off-peak) |
+| [PR #1](https://github.com/lkc0317/llm-auto-review-PR/pull/1) | 刻意埋漏洞 | 🔴 CRITICAL | 命中 **5 / 5** 漏洞（2× SQLi、日誌 token、非原子競態、負數提款漏洞） | 9.56s | 809 / **384** | 860 | **`$0.000581`** (off-peak) |
 | [PR #2](https://github.com/lkc0317/llm-auto-review-PR/pull/2) | 正常乾淨改動 | 🔵 LOW | **零誤報**，正確辨識低風險過濾與測試調整 | 3.66s | 1,567 / **384** | 126 | **`$0.000254`** (off-peak) |
-| 本機 Dry-Run | `sample_vuln.diff` | 🔴 CRITICAL | 略過 `package-lock.json` + 攔截遮罩憑證 + 命中 6 項問題 | 3.85s | 920 / **128** | 888 | **`$0.001304`** (peak) |
+| [PR #8](https://github.com/lkc0317/llm-auto-review-PR/pull/8) | 自家新功能 Dogfooding | 🟡 MEDIUM | 抓出 3 項真 Bug（hunk `+++` 行號偏移、ReDoS、decorator 漏抓） | 17.90s | 1,845 / **1,664 (90%)** | 2,127 | **`$0.001308`** (off-peak) |
 
 > PR #1 耗時 **9.56s** 直接印證了「雙 Lambda 非同步架構」的必要性——單 Lambda 同步模式極易撞上 GitHub Webhook **10 秒超時限制**。
 
@@ -99,7 +100,7 @@ flowchart LR
 
 ### 1. 本機測試（不需推上 GitHub）
 ```powershell
-# 單元測試（26 個測試，零外部 API 依賴）
+# 單元測試（45 個測試，零外部 API 依賴）
 python -m unittest discover -s tests -v
 
 # 離線 Mock Dry-Run（檢視 Markdown、Secret Scrubber 橫幅與 Observability）
@@ -143,9 +144,10 @@ python scripts/review_pr.py --dry-run --diff-file tests/fixtures/sample_vuln.dif
 | `LLM_BASE_URL` | `https://api.deepseek.com` | 切換 OpenAI / OpenRouter / Groq / Ollama 只需改此項 |
 | `LLM_MODEL` | `deepseek-flash` | 模型名稱（內建 DeepSeek Peak/Off-Peak 與 OpenAI 計費估算） |
 | `REVIEW_LANGUAGE` | `zh-TW` | `zh-TW` 或 `en`（AWS Lambda 直接改環境變數即刻生效，**免重 build**） |
-| `MAX_DIFF_CHARS` | `12000` | 送給 LLM 的 Diff 字元硬上限 |
-| `MAX_OUTPUT_TOKENS` | `3000` | 模型輸出 Token 上限 |
-| `LLM_TIMEOUT_SECONDS` | `45` | 單次 API 請求逾時秒數 |
+| `MAX_DIFF_CHARS` | `32000` | 送給 LLM 的 Diff 字元硬上限（超過後由 `chunk_utils` 分段審查） |
+| `MAX_OUTPUT_TOKENS` | `6000` | 模型輸出 Token 上限 |
+| `LLM_TIMEOUT_SECONDS` | `60` | 單次 API 請求逾時秒數（配合 `max_retries=0` 與 Lambda `120s` 超時） |
+| `DAILY_REVIEW_LIMIT` | `50` | DynamoDB UTC 每日自動審查次數硬上限 |
 
 **切換其他 OpenAI 相容供應商範例：**
 ```env
@@ -180,19 +182,22 @@ LLM_MODEL=qwen2.5-coder:14b
 ├── scripts/                        # 核心審查引擎（CLI / Actions / Lambda 共用）
 │   ├── diff_utils.py               # Git diff 過濾（lock/office/sensitive）與截斷
 │   ├── secret_scrubber.py          # Pre-LLM 憑證掃描與脫敏（XML/JSON/YAML/Key）
-│   ├── prompt.py                   # 載入靜態前綴與組裝 User Prompt
+│   ├── chunk_utils.py              # 大 PR 按檔案邊界分段 Map-Reduce 與合併去重
+│   ├── context_extractor.py        # Python AST / 大括號語言函式與 1 層 Caller 抽取
+│   ├── prompt.py                   # 載入靜態前綴與組裝 <untrusted_code_context>
 │   ├── pricing.py                  # DeepSeek Peak/Off-Peak 與 Cache Hit 計費
-│   ├── review_pr.py                # OpenAI SDK 呼叫、Markdown 渲染、留言 Upsert
+│   ├── review_pr.py                # OpenAI SDK 呼叫（max_retries=0）、Markdown 渲染、留言 Upsert
 │   └── deploy_sam.ps1              # 本機讀取 .env 的 AWS SAM 手動部署腳本
 ├── backend/                        # Stage 3: AWS Lambda + GitHub App 轉接層
-│   ├── template.yaml               # AWS SAM IaC（ap-east-1, arm64, 雙 Lambda）
-│   ├── receiver.py                 # Webhook 驗簽、過濾、非同步呼叫 Worker
-│   ├── worker.py                   # 換取 Installation Token 並呼叫核心審查
-│   └── github_app.py               # RS256 JWT 與 GitHub REST API 封裝
+│   ├── template.yaml               # AWS SAM IaC（ap-east-1, arm64, 雙 Lambda + DynamoDB）
+│   ├── db.py                       # DynamoDB 冪等去重、每日 50 次上限與 FinOps 紀錄
+│   ├── receiver.py                 # Webhook 驗簽、擋 Fork/Draft、ready_for_review、非同步觸發
+│   ├── worker.py                   # 換取 Installation Token、抓上下文、呼叫核心審查
+│   └── github_app.py               # RS256 JWT、Contents API（路徑防護）與 GitHub REST 封裝
 ├── .github/workflows/
-│   ├── ci.yml                      # CI：push/PR 自動跑全部單元測試
+│   ├── ci.yml                      # CI：push/PR 自動跑全部 45 個單元測試
 │   └── pr-review.yml               # Stage 1: 單 Repo GitHub Actions 範本
-├── tests/                          # 單元測試（26 tests）與漏洞範例 diff
+├── tests/                          # 單元測試（45 tests）與漏洞範例 diff
 └── docs/AGENT_PR_GUIDE.md          # 給 AI Agent 的 PR 行為契約
 ```
 
