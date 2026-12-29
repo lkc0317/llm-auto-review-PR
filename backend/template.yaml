@@ -42,7 +42,7 @@ Parameters:
     Default: "12000"
   MaxOutputTokens:
     Type: String
-    Default: "3000"
+    Default: "6000"
   DailyReviewLimit:
     Type: Number
     Default: 50

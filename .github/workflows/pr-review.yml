@@ -52,6 +52,6 @@ jobs:
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           REVIEW_LANGUAGE: ${{ vars.REVIEW_LANGUAGE || 'zh-TW' }}
           MAX_DIFF_CHARS: ${{ vars.MAX_DIFF_CHARS || '12000' }}
-          MAX_OUTPUT_TOKENS: ${{ vars.MAX_OUTPUT_TOKENS || '3000' }}
+          MAX_OUTPUT_TOKENS: ${{ vars.MAX_OUTPUT_TOKENS || '6000' }}
           LLM_TIMEOUT_SECONDS: ${{ vars.LLM_TIMEOUT_SECONDS || '45' }}
         run: python scripts/review_pr.py
