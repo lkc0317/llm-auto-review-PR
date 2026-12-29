@@ -11,6 +11,7 @@
 > 輕量、廠商無關（Vendor-agnostic）、可近乎零月費運行的 **AI 自動 PR 程式碼審查與 FinOps 觀測平台**。  
 > 同一套解耦 Python 核心同時支援 **GitHub Actions（單 Repo）** 與 **GitHub App + AWS Lambda + DynamoDB + S3/CloudFront（全帳號 Public + Private Repos）**。
 
+- 🌐 **線上 FinOps 觀測台（Live Dashboard）**：[https://d24o3o3kb69gwr.cloudfront.net/](https://d24o3o3kb69gwr.cloudfront.net/)
 - 🤖 **給其他 AI Agent / 跨專案參考**：[docs/AGENT_PR_GUIDE.md](docs/AGENT_PR_GUIDE.md)
 - 📊 **Eval 基準報告（Diff-Only vs Context-Aware）**：[docs/EVAL_REPORT.md](docs/EVAL_REPORT.md)
 - 🧭 **專案追蹤文件**：[GOAL.md](GOAL.md) · [DONE.md](DONE.md) · [TODO.md](TODO.md)
@@ -139,6 +140,7 @@ python scripts/run_eval.py --live --output docs/EVAL_REPORT.md
 > A lightweight, vendor-agnostic, near-zero-cost **AI Automated PR Code Review & FinOps Telemetry Platform**.  
 > One decoupled Python core powers both **GitHub Actions (single repo)** and a **GitHub App + AWS Lambda + DynamoDB + S3/CloudFront stack (all public + private repos in an account)**.
 
+- 🌐 **Live FinOps Dashboard**: [https://d24o3o3kb69gwr.cloudfront.net/](https://d24o3o3kb69gwr.cloudfront.net/)
 - 🤖 **For AI coding agents**: [docs/AGENT_PR_GUIDE.md](docs/AGENT_PR_GUIDE.md)
 - 📊 **Eval benchmark report (Diff-Only vs Context-Aware)**: [docs/EVAL_REPORT.md](docs/EVAL_REPORT.md)
 - 🧭 **Project tracking**: [GOAL.md](GOAL.md) · [DONE.md](DONE.md) · [TODO.md](TODO.md)
