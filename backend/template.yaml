@@ -194,7 +194,7 @@ Resources:
     Type: AWS::CloudFront::OriginAccessControl
     Properties:
       OriginAccessControlConfig:
-        Name: !Sub "ai-pr-review-oac-${AWS::AccountId}"
+        Name: !Sub "ai-pr-review-oac-${AWS::StackName}-${AWS::AccountId}"
         Description: OAC for the AI PR Review FinOps static dashboard bucket
         SigningBehavior: always
         SigningProtocol: sigv4

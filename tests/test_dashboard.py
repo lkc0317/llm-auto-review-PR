@@ -101,6 +101,21 @@ class TestDashboard(unittest.TestCase):
         self.assertIn("private-repo", html)
         self.assertIn("zh-TW", html)
 
+    def test_missing_is_private_fails_closed_to_redacted(self) -> None:
+        items = [
+            {
+                "date_utc": "2026-12-29",
+                "created_at": 1,
+                "repo": "me/legacy-record",
+                "pr_number": Decimal(5),
+                "risk_level": "LOW",
+            }
+        ]
+        payload = build_dashboard_payload(items)
+        self.assertEqual(payload["reviews"][0]["repo"], "private-repo")
+        self.assertEqual(payload["reviews"][0]["pr_url"], "")
+        self.assertNotIn("legacy-record", json.dumps(payload))
+
 
 if __name__ == "__main__":
     unittest.main()

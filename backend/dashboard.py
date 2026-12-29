@@ -66,7 +66,8 @@ def build_dashboard_payload(
 
     for item in items:
         date_str = str(item.get("date_utc") or dt.strftime("%Y-%m-%d"))
-        is_private = bool(item.get("is_private", False))
+        # Fail-closed privacy guard: redact unless explicitly marked public (is_private is False)
+        is_private = item.get("is_private") is not False
         raw_repo = str(item.get("repo") or "unknown")
         pr_num = _to_int(item.get("pr_number"), 0)
 
@@ -154,8 +155,14 @@ def query_recent_finops_items(table: Any, *, days: int = 30, now_utc: datetime |
     items: list[dict[str, Any]] = []
     for offset in range(max(1, int(days))):
         date_str = (dt - timedelta(days=offset)).strftime("%Y-%m-%d")
-        resp = table.query(KeyConditionExpression=Key("PK").eq(f"FINOPS#{date_str}"))
-        items.extend(resp.get("Items") or [])
+        kwargs: dict[str, Any] = {"KeyConditionExpression": Key("PK").eq(f"FINOPS#{date_str}")}
+        while True:
+            resp = table.query(**kwargs)
+            items.extend(resp.get("Items") or [])
+            last_key = resp.get("LastEvaluatedKey")
+            if not last_key:
+                break
+            kwargs["ExclusiveStartKey"] = last_key
     return items
 
 
@@ -172,16 +179,20 @@ def publish_dashboard_json(
     if not bucket_name:
         return False
 
-    items = query_recent_finops_items(table, days=30)
-    payload = build_dashboard_payload(items, daily_used=daily_used, daily_limit=daily_limit)
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    try:
+        items = query_recent_finops_items(table, days=30)
+        payload = build_dashboard_payload(items, daily_used=daily_used, daily_limit=daily_limit)
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
-    client = s3_client or _get_s3_client()
-    client.put_object(
-        Bucket=bucket_name,
-        Key=object_key,
-        Body=body,
-        ContentType="application/json; charset=utf-8",
-        CacheControl="max-age=60",
-    )
-    return True
+        client = s3_client or _get_s3_client()
+        client.put_object(
+            Bucket=bucket_name,
+            Key=object_key,
+            Body=body,
+            ContentType="application/json; charset=utf-8",
+            CacheControl="max-age=60",
+        )
+        return True
+    except Exception as exc:
+        print(f"[ai-pr-review-worker] Dashboard publish skipped safely: {type(exc).__name__}")
+        return False
