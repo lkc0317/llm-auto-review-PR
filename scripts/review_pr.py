@@ -353,6 +353,7 @@ def render_markdown(
         else f"N/A ({metrics.pricing_note})"
     )
     obs_prefix = "📊 **Observability**"
+    lines.append("")
     lines.append("---")
     lines.append(
         f"{obs_prefix}: `Model`: `{metrics.model}` | "
