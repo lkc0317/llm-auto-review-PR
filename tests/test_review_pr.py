@@ -29,6 +29,10 @@ class TestDiffUtils(unittest.TestCase):
         self.assertTrue(is_ignored_path("frontend/pnpm-lock.yaml"))
         self.assertTrue(is_ignored_path("dist/bundle.js"))
         self.assertTrue(is_ignored_path("assets/logo.png"))
+        self.assertTrue(is_ignored_path("reports/summary.xlsx"))
+        self.assertTrue(is_ignored_path("docs/spec.docx"))
+        self.assertTrue(is_ignored_path("slides/deck.pptx"))
+        self.assertTrue(is_ignored_path("manual/guide.pdf"))
         self.assertFalse(is_ignored_path("app/payment_service.py"))
 
     def test_filters_sample_fixture_lockfile(self) -> None:
