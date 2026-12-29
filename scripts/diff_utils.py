@@ -23,6 +23,12 @@ IGNORED_FILENAMES = frozenset(
         "gemfile.lock",
         "podfile.lock",
         "flake.lock",
+        ".env",
+        "credentials.xml",
+        "secrets.xml",
+        "secrets.json",
+        "secrets.yaml",
+        "secrets.yml",
     }
 )
 
@@ -80,6 +86,12 @@ IGNORED_SUFFIXES = (
     ".dll",
     ".exe",
     ".bin",
+    ".pem",
+    ".key",
+    ".pfx",
+    ".p12",
+    ".jks",
+    ".keystore",
 )
 
 _DIFF_HEADER_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$")
@@ -102,6 +114,8 @@ def is_ignored_path(file_path: str) -> bool:
     posix = PurePosixPath(lower)
 
     if posix.name in IGNORED_FILENAMES:
+        return True
+    if posix.name.startswith(".env.") and posix.name != ".env.example":
         return True
     if any(part in IGNORED_DIR_PARTS for part in posix.parts[:-1]):
         return True

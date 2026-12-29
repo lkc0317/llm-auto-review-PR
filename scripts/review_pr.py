@@ -25,6 +25,7 @@ if str(_REPO_ROOT) not in sys.path:
 from scripts.diff_utils import DiffResult, filter_and_truncate_diff, get_git_diff
 from scripts.pricing import estimate_cost_usd
 from scripts.prompt import SYSTEM_PROMPT, build_user_prompt
+from scripts.secret_scrubber import scrub_secrets
 
 COMMENT_MARKER = "<!-- ai-pr-review -->"
 DEFAULT_BASE_URL = "https://api.deepseek.com"
@@ -57,6 +58,8 @@ class ReviewMetrics:
     latency_s: float
     cost_usd: float | None
     pricing_note: str
+    redacted_secrets: int = 0
+    redacted_rules: tuple[str, ...] = ()
 
 
 def load_dotenv(env_path: Path | None = None) -> None:
@@ -131,8 +134,9 @@ def call_llm(
     from openai import OpenAI
 
     client = OpenAI(api_key=api_key, base_url=base_url, timeout=timeout_s)
+    scrub_result = scrub_secrets(diff_result.content)
     user_prompt = build_user_prompt(
-        diff_result.content,
+        scrub_result.scrubbed_text,
         language=language,
         skipped_files=diff_result.skipped_files,
         truncated_files=diff_result.truncated_files,
@@ -198,6 +202,8 @@ def call_llm(
         latency_s=latency_s,
         cost_usd=cost_usd,
         pricing_note=pricing_note,
+        redacted_secrets=scrub_result.total_redactions,
+        redacted_rules=tuple(scrub_result.rule_names),
     )
     return parsed, metrics
 
@@ -252,6 +258,7 @@ def run_mock_review(diff_result: DiffResult, model: str, language: str) -> tuple
         "findings": findings,
     }
     input_tokens = max(400, len(diff_result.content) // 4 + 350)
+    scrub_result = scrub_secrets(diff_result.content)
     cached_tokens = 300
     output_tokens = 280
     cost_usd, pricing_note = estimate_cost_usd(
@@ -268,6 +275,8 @@ def run_mock_review(diff_result: DiffResult, model: str, language: str) -> tuple
         latency_s=0.12,
         cost_usd=cost_usd,
         pricing_note=pricing_note,
+        redacted_secrets=scrub_result.total_redactions,
+        redacted_rules=tuple(scrub_result.rule_names),
     )
     return payload, metrics
 
@@ -298,6 +307,18 @@ def render_markdown(
     ]
     if summary:
         lines.append(f"**{'摘要' if is_zh else 'Summary'}**: {summary}")
+
+    if metrics.redacted_secrets > 0:
+        lines.append("")
+        rules_str = ", ".join(f"`{r}`" for r in metrics.redacted_rules) or "`secret`"
+        if is_zh:
+            lines.append(
+                f"> 🛡️ **安全護欄已攔截並遮罩 {metrics.redacted_secrets} 處疑似憑證（未送往 LLM）**: {rules_str}"
+            )
+        else:
+            lines.append(
+                f"> 🛡️ **Secret scrubber redacted {metrics.redacted_secrets} suspected credential(s) before LLM call**: {rules_str}"
+            )
 
     if diff_result.skipped_files or diff_result.truncated_files:
         lines.append("")
