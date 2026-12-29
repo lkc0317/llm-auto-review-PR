@@ -37,7 +37,7 @@ from scripts.secret_scrubber import scrub_secrets
 COMMENT_MARKER = "<!-- ai-pr-review -->"
 DEFAULT_BASE_URL = "https://api.deepseek.com"
 DEFAULT_MODEL = "deepseek-flash"
-DEFAULT_MAX_DIFF_CHARS = 12000
+DEFAULT_MAX_DIFF_CHARS = 32000
 DEFAULT_MAX_OUTPUT_TOKENS = 6000
 DEFAULT_TIMEOUT_SECONDS = 45
 
@@ -137,6 +137,7 @@ def _call_single_chunk(
     max_tokens: int,
     skipped_files: list[str] | None,
     truncated_files: list[str] | None,
+    extra_context: str = "",
 ) -> tuple[dict, int, int, int]:
     """Send one scrubbed diff chunk to the LLM and return (parsed, in, cached, out)."""
     user_prompt = build_user_prompt(
@@ -144,6 +145,7 @@ def _call_single_chunk(
         language=language,
         skipped_files=skipped_files,
         truncated_files=truncated_files,
+        extra_context=extra_context,
     )
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -200,12 +202,14 @@ def call_llm(
     timeout_s: int,
     chunk_chars: int = DEFAULT_CHUNK_CHARS,
     max_chunks: int = DEFAULT_MAX_CHUNKS,
+    extra_context: str = "",
 ) -> tuple[dict, ReviewMetrics]:
     """Call an OpenAI-compatible endpoint with automatic size-tiered chunking."""
     from openai import OpenAI
 
     client = OpenAI(api_key=api_key, base_url=base_url, timeout=timeout_s, max_retries=0)
     scrub_result = scrub_secrets(diff_result.content)
+    scrubbed_context = scrub_secrets(extra_context).scrubbed_text if extra_context else ""
     chunks, _ = split_diff_into_chunks(
         scrub_result.scrubbed_text,
         chunk_chars=chunk_chars,
@@ -226,6 +230,7 @@ def call_llm(
                 max_tokens=max_tokens,
                 skipped_files=diff_result.skipped_files,
                 truncated_files=diff_result.truncated_files,
+                extra_context=scrubbed_context,
             )
         )
     else:
@@ -241,6 +246,7 @@ def call_llm(
                     max_tokens=max_tokens,
                     skipped_files=diff_result.skipped_files if idx == 0 else None,
                     truncated_files=diff_result.truncated_files if idx == 0 else None,
+                    extra_context=scrubbed_context if idx == 0 else "",
                 )
                 for idx, chunk in enumerate(chunks)
             ]

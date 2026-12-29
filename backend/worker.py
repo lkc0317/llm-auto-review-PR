@@ -11,7 +11,8 @@ from backend.db import (
     claim_review_dedup,
     record_finops,
 )
-from backend.github_app import fetch_pr_diff, get_installation_token
+from backend.github_app import fetch_file_content, fetch_pr_diff, get_installation_token
+from scripts.context_extractor import build_context_block
 from scripts.diff_utils import filter_and_truncate_diff
 from scripts.review_pr import (
     COMMENT_MARKER,
@@ -99,6 +100,15 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             print(f"[ai-pr-review-worker] Daily limit ({daily_limit}) reached for {repo}#{pr_number}: {sync_status}")
             return {"status": "skipped", "reason": "daily_limit_exceeded", "comment": sync_status}
 
+        # Best-effort enclosing function + 1-level caller context (up to 3 files, <= 4000 chars)
+        file_sources: dict[str, str] = {}
+        if head_sha:
+            for file_path in diff_result.included_files[:3]:
+                content = fetch_file_content(repo, file_path, head_sha, token)
+                if content:
+                    file_sources[file_path] = content
+        extra_context = build_context_block(file_sources, diff_result.content, max_chars=4000)
+
         review_data, metrics = call_llm(
             diff_result,
             base_url=base_url,
@@ -107,6 +117,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             language=language,
             max_tokens=max_output_tokens,
             timeout_s=timeout_s,
+            extra_context=extra_context,
         )
         markdown = render_markdown(review_data, metrics, diff_result, language=language)
         sync_status = upsert_pr_comment(repo, pr_number, markdown, token)

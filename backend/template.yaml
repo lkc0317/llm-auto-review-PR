@@ -39,7 +39,7 @@ Parameters:
     AllowedValues: [zh-TW, en]
   MaxDiffChars:
     Type: String
-    Default: "12000"
+    Default: "32000"
   MaxOutputTokens:
     Type: String
     Default: "6000"
