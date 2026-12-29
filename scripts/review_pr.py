@@ -22,6 +22,13 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from concurrent.futures import ThreadPoolExecutor
+from scripts.chunk_utils import (
+    DEFAULT_CHUNK_CHARS,
+    DEFAULT_MAX_CHUNKS,
+    merge_chunk_reviews,
+    split_diff_into_chunks,
+)
 from scripts.diff_utils import DiffResult, filter_and_truncate_diff, get_git_diff
 from scripts.pricing import estimate_cost_usd
 from scripts.prompt import SYSTEM_PROMPT, build_user_prompt
@@ -60,6 +67,7 @@ class ReviewMetrics:
     pricing_note: str
     redacted_secrets: int = 0
     redacted_rules: tuple[str, ...] = ()
+    chunks: int = 1
 
 
 def load_dotenv(env_path: Path | None = None) -> None:
@@ -120,36 +128,30 @@ def _extract_cached_tokens(usage: object) -> int:
     return 0
 
 
-def call_llm(
-    diff_result: DiffResult,
+def _call_single_chunk(
+    client: object,
+    chunk_text: str,
     *,
-    base_url: str,
-    api_key: str,
     model: str,
     language: str,
     max_tokens: int,
-    timeout_s: int,
-) -> tuple[dict, ReviewMetrics]:
-    """Call an OpenAI-compatible Chat Completions endpoint."""
-    from openai import OpenAI
-
-    client = OpenAI(api_key=api_key, base_url=base_url, timeout=timeout_s)
-    scrub_result = scrub_secrets(diff_result.content)
+    skipped_files: list[str] | None,
+    truncated_files: list[str] | None,
+) -> tuple[dict, int, int, int]:
+    """Send one scrubbed diff chunk to the LLM and return (parsed, in, cached, out)."""
     user_prompt = build_user_prompt(
-        scrub_result.scrubbed_text,
+        chunk_text,
         language=language,
-        skipped_files=diff_result.skipped_files,
-        truncated_files=diff_result.truncated_files,
+        skipped_files=skipped_files,
+        truncated_files=truncated_files,
     )
-
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": user_prompt},
     ]
 
-    start = time.perf_counter()
     try:
-        response = client.chat.completions.create(
+        response = client.chat.completions.create(  # type: ignore[attr-defined]
             model=model,
             messages=messages,
             max_tokens=max_tokens,
@@ -157,9 +159,8 @@ def call_llm(
             response_format={"type": "json_object"},
         )
     except Exception as exc:
-        # Fallback if a custom OpenAI-compatible provider does not support response_format
         if "response_format" in str(exc).lower():
-            response = client.chat.completions.create(
+            response = client.chat.completions.create(  # type: ignore[attr-defined]
                 model=model,
                 messages=messages,
                 max_tokens=max_tokens,
@@ -168,7 +169,6 @@ def call_llm(
         else:
             raise
 
-    latency_s = time.perf_counter() - start
     choice = response.choices[0]
     content = (choice.message.content or "").strip()
     finish_reason = getattr(choice, "finish_reason", None)
@@ -178,7 +178,7 @@ def call_llm(
         if finish_reason == "length":
             raise RuntimeError(
                 f"LLM output truncated at max_tokens={max_tokens} (finish_reason=length). "
-                "Increase MAX_OUTPUT_TOKENS (e.g. 3000-4000)."
+                "Increase MAX_OUTPUT_TOKENS or reduce chunk size."
             ) from exc
         raise
 
@@ -186,6 +186,78 @@ def call_llm(
     input_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
     output_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
     cached_tokens = _extract_cached_tokens(usage)
+    return parsed, input_tokens, cached_tokens, output_tokens
+
+
+def call_llm(
+    diff_result: DiffResult,
+    *,
+    base_url: str,
+    api_key: str,
+    model: str,
+    language: str,
+    max_tokens: int,
+    timeout_s: int,
+    chunk_chars: int = DEFAULT_CHUNK_CHARS,
+    max_chunks: int = DEFAULT_MAX_CHUNKS,
+) -> tuple[dict, ReviewMetrics]:
+    """Call an OpenAI-compatible endpoint with automatic size-tiered chunking."""
+    from openai import OpenAI
+
+    client = OpenAI(api_key=api_key, base_url=base_url, timeout=timeout_s)
+    scrub_result = scrub_secrets(diff_result.content)
+    chunks, _ = split_diff_into_chunks(
+        scrub_result.scrubbed_text,
+        chunk_chars=chunk_chars,
+        max_chunks=max_chunks,
+    )
+    if not chunks:
+        chunks = [scrub_result.scrubbed_text]
+
+    start = time.perf_counter()
+    chunk_results: list[tuple[dict, int, int, int]] = []
+    if len(chunks) == 1:
+        chunk_results.append(
+            _call_single_chunk(
+                client,
+                chunks[0],
+                model=model,
+                language=language,
+                max_tokens=max_tokens,
+                skipped_files=diff_result.skipped_files,
+                truncated_files=diff_result.truncated_files,
+            )
+        )
+    else:
+        max_workers = min(3, len(chunks))
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = [
+                pool.submit(
+                    _call_single_chunk,
+                    client,
+                    chunk,
+                    model=model,
+                    language=language,
+                    max_tokens=max_tokens,
+                    skipped_files=diff_result.skipped_files if idx == 0 else None,
+                    truncated_files=diff_result.truncated_files if idx == 0 else None,
+                )
+                for idx, chunk in enumerate(chunks)
+            ]
+            last_exc: Exception | None = None
+            for fut in futures:
+                try:
+                    chunk_results.append(fut.result())
+                except Exception as exc:
+                    last_exc = exc
+            if not chunk_results and last_exc is not None:
+                raise last_exc
+
+    latency_s = time.perf_counter() - start
+    merged = merge_chunk_reviews([r[0] for r in chunk_results], max_findings=8)
+    input_tokens = sum(r[1] for r in chunk_results)
+    cached_tokens = sum(r[2] for r in chunk_results)
+    output_tokens = sum(r[3] for r in chunk_results)
 
     cost_usd, pricing_note = estimate_cost_usd(
         model=model,
@@ -204,8 +276,9 @@ def call_llm(
         pricing_note=pricing_note,
         redacted_secrets=scrub_result.total_redactions,
         redacted_rules=tuple(scrub_result.rule_names),
+        chunks=len(chunk_results),
     )
-    return parsed, metrics
+    return merged, metrics
 
 
 def run_mock_review(diff_result: DiffResult, model: str, language: str) -> tuple[dict, ReviewMetrics]:
@@ -374,6 +447,7 @@ def render_markdown(
         else f"N/A ({metrics.pricing_note})"
     )
     obs_prefix = "📊 **Observability**"
+    chunks_part = f" | `Chunks`: {metrics.chunks}" if metrics.chunks > 1 else ""
     lines.append("")
     lines.append("---")
     lines.append(
@@ -381,7 +455,7 @@ def render_markdown(
         f"`Input Tokens`: {input_str} | "
         f"`Output Tokens`: {metrics.output_tokens:,} | "
         f"`{'耗時' if is_zh else 'Latency'}`: {metrics.latency_s:.2f}s | "
-        f"`{'預估成本' if is_zh else 'Est. Cost'}`: {cost_str}"
+        f"`{'預估成本' if is_zh else 'Est. Cost'}`: {cost_str}{chunks_part}"
     )
     return "\n".join(lines)
 

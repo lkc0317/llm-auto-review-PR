@@ -137,7 +137,7 @@ Resources:
       FunctionName: ai-pr-review-worker
       CodeUri: ../
       Handler: backend.worker.handler
-      Timeout: 60
+      Timeout: 120
       MemorySize: 512
       ReservedConcurrentExecutions: !If
         - UseReservedConcurrency
@@ -158,7 +158,7 @@ Resources:
           REVIEW_LANGUAGE: !Ref ReviewLanguage
           MAX_DIFF_CHARS: !Ref MaxDiffChars
           MAX_OUTPUT_TOKENS: !Ref MaxOutputTokens
-          LLM_TIMEOUT_SECONDS: "45"
+          LLM_TIMEOUT_SECONDS: "60"
           REVIEW_TABLE_NAME: !Ref ReviewStateTable
           DAILY_REVIEW_LIMIT: !Ref DailyReviewLimit
       Policies:
