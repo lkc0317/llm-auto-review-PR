@@ -204,7 +204,7 @@ def call_llm(
     """Call an OpenAI-compatible endpoint with automatic size-tiered chunking."""
     from openai import OpenAI
 
-    client = OpenAI(api_key=api_key, base_url=base_url, timeout=timeout_s)
+    client = OpenAI(api_key=api_key, base_url=base_url, timeout=timeout_s, max_retries=0)
     scrub_result = scrub_secrets(diff_result.content)
     chunks, _ = split_diff_into_chunks(
         scrub_result.scrubbed_text,
