@@ -15,7 +15,7 @@
 - [x] **大 PR 自動分段 Map-Reduce 審查**（PR #6 / PR-B）。
 - [x] **上下文感知補全（Context-Aware Review）**（PR #8 / PR-C）。
 - [ ] **PR-C 小細節收尾（Bot 在 PR #8 留下的 2 個 `LOW` 建議）**：`worker.py` 並行抓 3 個檔案（遇 403/429 短路）、`fetch_file_content` 補 `len(raw_b64)` 第二道大小檢查。
-- [ ] **靜態前端 Dashboard**：仿 `fc proclub scout` 模式（S3 + CloudFront + Tailwind/Chart.js）視覺化 DynamoDB FinOps 紀錄。
+- [x] **靜態前端 Dashboard**（PR-E）：仿 `fc proclub scout` 模式（私有 S3 + CloudFront OAC + React 19 零 `useEffect` + SVG 圖表），預設繁體中文可切換英文，自動脫敏 Private Repo。
 - [ ] **多模型 / 多供應商 API 支援（Multi-Provider LLM）**：補上原生非 OpenAI 相容供應商（Anthropic Claude / Google Gemini）、擴充 `pricing.py` 計費表與模型 fallback。
 - [ ] **GitHub Checks API 原生整合**：把審查發現變成 PR Checks 分頁與 Files changed 行號上的原生紅/黃標註（Annotations）。
 - [ ] **`.ai-review.yml` 多場景 Profile**：支援依 Repo 切換語言、`ignore_paths`、`fail_on_severity`，以及 `prompts/novel.md` 小說校對模式。

@@ -147,6 +147,7 @@ def record_finops(
     risk_level: str,
     finding_count: int,
     redacted_secrets: int = 0,
+    is_private: bool = False,
     table_name: str | None = None,
     table: Any = None,
     now_utc: datetime | None = None,
@@ -177,6 +178,7 @@ def record_finops(
         "risk_level": str(risk_level).upper(),
         "finding_count": int(finding_count),
         "redacted_secrets": int(redacted_secrets),
+        "is_private": bool(is_private),
         "created_at": now,
         "ttl": now + FINOPS_TTL_SECONDS,
     }
