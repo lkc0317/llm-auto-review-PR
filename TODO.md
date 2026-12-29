@@ -19,6 +19,7 @@
 - [ ] **多模型 / 多供應商 API 支援（Multi-Provider LLM）**：現已支援所有 OpenAI 相容端點（`LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`）；後續補上原生非 OpenAI 相容供應商（如 Anthropic Claude、Google Gemini）、擴充 `pricing.py` 計費表與模型 fallback / 按 Repo 切換模型。
 - [ ] **GitHub Checks API 原生整合**：把審查發現變成 PR Checks 分頁與 Files changed 行號上的原生紅/黃標註（Annotations）。
 - [ ] **上下文感知補全（Context-Aware Review）**：先拉大 diff 上下文 / 被修改的完整函式（Enclosing Function），並選擇性追一層 Caller，降低只看 diff 造成的誤報。
+- [x] **大 PR 自動分段 Map-Reduce 審查（Chunked Review）**：一般 PR 維持單次呼叫；大 PR 按檔案邊界自動分批並行呼叫（受惠於 Prefix Caching），合併去重並取 Top 8 嚴重發現。
 - [ ] **`.ai-review.yml` 多場景 Profile**：支援依 Repo 切換語言、`ignore_paths`、`fail_on_severity`，以及 `prompts/novel.md` 小說校對模式。
 - [ ] **Inline 逐行留言 & Suggested Changes**：在 PR Files changed 對應行數直接貼 `` ```suggestion ``。
 - [ ] **互動指令（`/review`、`/ask`、`/describe`）**：訂閱 `issue_comment` 事件，參考 `PR-Agent` 指令路由設計。
