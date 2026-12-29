@@ -107,6 +107,14 @@ class DiffResult:
     total_chars: int = 0
 
 
+def is_doc_path(file_path: str) -> bool:
+    """Return True for prose documentation files (excludes prompts/*.md)."""
+    lower = file_path.replace("\\", "/").lstrip("/").lower()
+    if lower.startswith("prompts/") or "/prompts/" in lower:
+        return False
+    return lower.endswith(".md") or lower.endswith(".txt") or lower.startswith("docs/") or "/docs/" in lower
+
+
 def is_ignored_path(file_path: str) -> bool:
     """Return True if the file is a lockfile, build artifact, or binary asset."""
     normalized = file_path.replace("\\", "/").lstrip("/")
@@ -167,7 +175,7 @@ def filter_and_truncate_diff(raw_diff: str, max_chars: int = 12000) -> DiffResul
     original_chars = len(raw_diff)
 
     for file_path, section in sections:
-        if is_ignored_path(file_path) or _is_binary_section(section):
+        if is_ignored_path(file_path) or is_doc_path(file_path) or _is_binary_section(section):
             skipped_files.append(file_path)
             continue
 

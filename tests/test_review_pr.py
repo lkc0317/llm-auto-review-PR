@@ -50,6 +50,16 @@ class TestDiffUtils(unittest.TestCase):
         self.assertIn("app/payment_service.py", result.truncated_files)
         self.assertLessEqual(result.total_chars, 500)
 
+    def test_docs_do_not_starve_code_budget_but_prompts_kept(self) -> None:
+        giant_doc = "diff --git a/DONE.md b/DONE.md\n+++ b/DONE.md\n" + ("+doc line\n" * 300)
+        prompt_md = "diff --git a/prompts/default.md b/prompts/default.md\n+++ b/prompts/default.md\n+rule\n"
+        code_py = "diff --git a/scripts/run_eval.py b/scripts/run_eval.py\n+++ b/scripts/run_eval.py\n+x = 1\n"
+        res = filter_and_truncate_diff(giant_doc + prompt_md + code_py, max_chars=500)
+        self.assertIn("DONE.md", res.skipped_files)
+        self.assertIn("prompts/default.md", res.included_files)
+        self.assertIn("scripts/run_eval.py", res.included_files)
+        self.assertEqual(res.truncated_files, [])
+
 
 class TestPricing(unittest.TestCase):
     def test_deepseek_peak_vs_off_peak(self) -> None:
