@@ -1,0 +1,49 @@
+diff --git a/package-lock.json b/package-lock.json
+index 1111111..2222222 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1,3 +1,5 @@
+ {
++  "name": "noise-lockfile-should-be-skipped",
++  "lockfileVersion": 3
+ }
+diff --git a/app/payment_service.py b/app/payment_service.py
+new file mode 100644
+index 0000000..3333333
+--- /dev/null
++++ b/app/payment_service.py
+@@ -0,0 +1,34 @@
++import logging
++
++logger = logging.getLogger(__name__)
++
++PAYMENT_API_SECRET = "prod_secret_token_9f8e7d6c5b4a3210_hardcoded"
++
++
++def get_user_balance(conn, user_id: str) -> float:
++    cursor = conn.cursor()
++    query = f"SELECT balance FROM accounts WHERE user_id = '{user_id}'"
++    cursor.execute(query)
++    row = cursor.fetchone()
++    return float(row[0]) if row else 0.0
++
++
++def transfer_funds(conn, from_user: str, to_user: str, amount: float, auth_token: str) -> bool:
++    logger.info("Starting transfer for user=%s amount=%s token=%s", from_user, amount, auth_token)
++
++    if amount <= 0:
++        return False
++
++    balance = get_user_balance(conn, from_user)
++    if balance < amount:
++        return False
++
++    # Non-atomic check-then-act without transaction or row lock
++    cursor = conn.cursor()
++    cursor.execute(
++        f"UPDATE accounts SET balance = {balance - amount} WHERE user_id = '{from_user}'"
++    )
++    cursor.execute(
++        f"UPDATE accounts SET balance = balance + {amount} WHERE user_id = '{to_user}'"
++    )
++    return True

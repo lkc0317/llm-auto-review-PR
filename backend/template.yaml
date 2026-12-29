@@ -1,0 +1,129 @@
+# AI Automated PR Code Review — AWS SAM template (Stage 3 Core)
+#
+# Free-tier red lines (aligned with proj fc proclub scout):
+#   * NO VPC / NAT Gateway / EC2 / RDS anywhere in this template.
+#   * Pure ZIP deployment on arm64 Python 3.12 (no Docker required).
+#   * CloudWatch Logs retention is pinned to 14 days per function.
+#   * Deployment is manual only: `sam validate` / `sam build` are safe,
+#     `sam deploy --guided` must be run by a human — never automated.
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: "AI PR Code Review GitHub App — dual-Lambda serverless stack (ap-east-1)"
+
+Parameters:
+  GithubWebhookSecret:
+    Type: String
+    NoEcho: true
+    Description: GitHub App Webhook secret used for X-Hub-Signature-256 verification.
+  GithubAppId:
+    Type: String
+    NoEcho: true
+    Description: Numeric GitHub App ID.
+  GithubAppPrivateKey:
+    Type: String
+    NoEcho: true
+    Description: GitHub App private key (base64-encoded PEM recommended to preserve newlines).
+  LlmApiKey:
+    Type: String
+    NoEcho: true
+    Description: OpenAI-compatible LLM API key (e.g. DeepSeek).
+  LlmBaseUrl:
+    Type: String
+    Default: "https://api.deepseek.com"
+  LlmModel:
+    Type: String
+    Default: "deepseek-flash"
+  ReviewLanguage:
+    Type: String
+    Default: "zh-TW"
+    AllowedValues: [zh-TW, en]
+  MaxDiffChars:
+    Type: String
+    Default: "12000"
+  MaxOutputTokens:
+    Type: String
+    Default: "3000"
+
+Globals:
+  Function:
+    Runtime: python3.13
+    Architectures: [arm64]
+    MemorySize: 256
+    Timeout: 30
+
+Resources:
+  ReceiverLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/ai-pr-review-receiver
+      RetentionInDays: 14
+
+  WorkerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/ai-pr-review-worker
+      RetentionInDays: 14
+
+  # ----------------------------------------------------------------------
+  # ReceiverFunction — GitHub Webhook entrypoint (Function URL, $0).
+  # Verifies HMAC-SHA256 signature and invokes Worker asynchronously (<1s).
+  # ----------------------------------------------------------------------
+  ReceiverFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: ai-pr-review-receiver
+      CodeUri: ../
+      Handler: backend.receiver.handler
+      Timeout: 10
+      MemorySize: 256
+      FunctionUrlConfig:
+        AuthType: NONE
+      LoggingConfig:
+        LogGroup: !Ref ReceiverLogGroup
+      Environment:
+        Variables:
+          GITHUB_WEBHOOK_SECRET: !Ref GithubWebhookSecret
+          WORKER_FUNCTION_NAME: !Ref WorkerFunction
+      Policies:
+        - Statement:
+            - Sid: InvokeWorkerAsync
+              Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !GetAtt WorkerFunction.Arn
+
+  # ----------------------------------------------------------------------
+  # WorkerFunction — Reuses scripts/ core to fetch diff, call LLM, and
+  # upsert the single <!-- ai-pr-review --> PR comment.
+  # ----------------------------------------------------------------------
+  WorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: ai-pr-review-worker
+      CodeUri: ../
+      Handler: backend.worker.handler
+      Timeout: 60
+      MemorySize: 512
+      LoggingConfig:
+        LogGroup: !Ref WorkerLogGroup
+      Environment:
+        Variables:
+          GITHUB_APP_ID: !Ref GithubAppId
+          GITHUB_APP_PRIVATE_KEY: !Ref GithubAppPrivateKey
+          LLM_BASE_URL: !Ref LlmBaseUrl
+          LLM_API_KEY: !Ref LlmApiKey
+          LLM_MODEL: !Ref LlmModel
+          REVIEW_LANGUAGE: !Ref ReviewLanguage
+          MAX_DIFF_CHARS: !Ref MaxDiffChars
+          MAX_OUTPUT_TOKENS: !Ref MaxOutputTokens
+          LLM_TIMEOUT_SECONDS: "45"
+
+Outputs:
+  WebhookFunctionUrl:
+    Description: "Paste this URL into your GitHub App Webhook URL setting."
+    Value: !GetAtt ReceiverFunctionUrl.FunctionUrl
+  ReceiverFunctionArn:
+    Description: "Receiver Lambda ARN."
+    Value: !GetAtt ReceiverFunction.Arn
+  WorkerFunctionArn:
+    Description: "Worker Lambda ARN."
+    Value: !GetAtt WorkerFunction.Arn
