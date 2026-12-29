@@ -12,7 +12,7 @@ import json
 import os
 from typing import Any
 
-ALLOWED_ACTIONS = frozenset({"opened", "synchronize"})
+ALLOWED_ACTIONS = frozenset({"opened", "synchronize", "ready_for_review"})
 _lambda_client: Any = None
 
 
@@ -65,6 +65,9 @@ def extract_review_job(payload: dict[str, Any], event_name: str) -> tuple[dict[s
         return None, f"ignored_action:{action}"
 
     pr = payload.get("pull_request") or {}
+    if pr.get("draft") is True:
+        return None, "skipped_draft_pr"
+
     repo = payload.get("repository") or {}
     repo_full = str(repo.get("full_name") or "")
     pr_number = pr.get("number")
