@@ -43,6 +43,13 @@ Parameters:
   MaxOutputTokens:
     Type: String
     Default: "3000"
+  WorkerReservedConcurrency:
+    Type: Number
+    Default: 0
+    Description: "Optional ReservedConcurrentExecutions for Worker (0 = disabled; set e.g. 5 if account quota allows keeping >=10 unreserved)."
+
+Conditions:
+  UseReservedConcurrency: !Not [!Equals [!Ref WorkerReservedConcurrency, 0]]
 
 Globals:
   Function:
@@ -103,6 +110,13 @@ Resources:
       Handler: backend.worker.handler
       Timeout: 60
       MemorySize: 512
+      ReservedConcurrentExecutions: !If
+        - UseReservedConcurrency
+        - !Ref WorkerReservedConcurrency
+        - !Ref "AWS::NoValue"
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0
+        MaximumEventAgeInSeconds: 300
       LoggingConfig:
         LogGroup: !Ref WorkerLogGroup
       Environment:
