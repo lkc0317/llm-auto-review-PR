@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import sys
+import types
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -92,8 +94,9 @@ class TestChunking(unittest.TestCase):
 
         fake_client = MagicMock()
         fake_client.chat.completions.create.return_value = fake_resp
+        fake_openai = types.SimpleNamespace(OpenAI=MagicMock(return_value=fake_client))
 
-        with patch("openai.OpenAI", return_value=fake_client):
+        with patch.dict(sys.modules, {"openai": fake_openai}):
             merged, metrics = call_llm(
                 diff_res,
                 base_url="https://api.deepseek.com",
