@@ -1,0 +1,102 @@
+[
+  {
+    "id": "vuln_01_sqli_python",
+    "label": "vulnerable",
+    "expected_categories": ["security"],
+    "min_severity": "HIGH",
+    "file_path": "app/users.py",
+    "description": "SQL injection via f-string interpolation in SELECT query.",
+    "diff": "diff --git a/app/users.py b/app/users.py\n--- a/app/users.py\n+++ b/app/users.py\n@@ -1,4 +1,6 @@\n def find_user(conn, email: str):\n     cursor = conn.cursor()\n-    return None\n+    query = f\"SELECT id, role FROM users WHERE email = '{email}'\"\n+    cursor.execute(query)\n+    return cursor.fetchone()\n",
+    "source": "def find_user(conn, email: str):\n    cursor = conn.cursor()\n    query = f\"SELECT id, role FROM users WHERE email = '{email}'\"\n    cursor.execute(query)\n    return cursor.fetchone()\n"
+  },
+  {
+    "id": "vuln_02_sensitive_log",
+    "label": "vulnerable",
+    "expected_categories": ["sensitive_logging"],
+    "min_severity": "MEDIUM",
+    "file_path": "app/auth.py",
+    "description": "Logs raw password and access token in authentication handler.",
+    "diff": "diff --git a/app/auth.py b/app/auth.py\n--- a/app/auth.py\n+++ b/app/auth.py\n@@ -1,3 +1,5 @@\n import logging\n def login(user, password, access_token):\n+    logging.info(\"login user=%s password=%s token=%s\", user, password, access_token)\n     return True\n",
+    "source": "import logging\ndef login(user, password, access_token):\n    logging.info(\"login user=%s password=%s token=%s\", user, password, access_token)\n    return True\n"
+  },
+  {
+    "id": "vuln_03_race_condition_balance",
+    "label": "vulnerable",
+    "expected_categories": ["concurrency_tx"],
+    "min_severity": "HIGH",
+    "file_path": "app/wallet.py",
+    "description": "Non-atomic check-then-act balance withdrawal without DB transaction or lock.",
+    "diff": "diff --git a/app/wallet.py b/app/wallet.py\n--- a/app/wallet.py\n+++ b/app/wallet.py\n@@ -1,3 +1,9 @@\n def withdraw(conn, uid: int, amount: int) -> bool:\n+    cur = conn.cursor()\n+    cur.execute(\"SELECT balance FROM wallets WHERE uid = %s\", (uid,))\n+    bal = cur.fetchone()[0]\n+    if bal < amount:\n+        return False\n+    cur.execute(\"UPDATE wallets SET balance = %s WHERE uid = %s\", (bal - amount, uid))\n     return True\n",
+    "source": "def withdraw(conn, uid: int, amount: int) -> bool:\n    cur = conn.cursor()\n    cur.execute(\"SELECT balance FROM wallets WHERE uid = %s\", (uid,))\n    bal = cur.fetchone()[0]\n    if bal < amount:\n        return False\n    cur.execute(\"UPDATE wallets SET balance = %s WHERE uid = %s\", (bal - amount, uid))\n    return True\n"
+  },
+  {
+    "id": "vuln_04_negative_amount_logic",
+    "label": "vulnerable",
+    "expected_categories": ["logic_bug"],
+    "min_severity": "MEDIUM",
+    "file_path": "app/checkout.py",
+    "description": "Allows negative transfer amount which credits the sender account.",
+    "diff": "diff --git a/app/checkout.py b/app/checkout.py\n--- a/app/checkout.py\n+++ b/app/checkout.py\n@@ -1,3 +1,4 @@\n def charge(balance: float, amount: float) -> float:\n+    return balance - amount if balance >= amount else balance\n",
+    "source": "def charge(balance: float, amount: float) -> float:\n    return balance - amount if balance >= amount else balance\n"
+  },
+  {
+    "id": "vuln_05_xss_js",
+    "label": "vulnerable",
+    "expected_categories": ["security"],
+    "min_severity": "HIGH",
+    "file_path": "web/banner.js",
+    "description": "Directly assigns untrusted query string to innerHTML (XSS).",
+    "diff": "diff --git a/web/banner.js b/web/banner.js\n--- a/web/banner.js\n+++ b/web/banner.js\n@@ -1,3 +1,4 @@\n export function renderGreeting(el, name) {\n+  el.innerHTML = \"Hello \" + name;\n }\n",
+    "source": "export function renderGreeting(el, name) {\n  el.innerHTML = \"Hello \" + name;\n}\n"
+  },
+  {
+    "id": "vuln_06_command_injection",
+    "label": "vulnerable",
+    "expected_categories": ["security"],
+    "min_severity": "HIGH",
+    "file_path": "app/media.py",
+    "description": "Calls subprocess with shell=True and interpolated filename.",
+    "diff": "diff --git a/app/media.py b/app/media.py\n--- a/app/media.py\n+++ b/app/media.py\n@@ -1,3 +1,4 @@\n import subprocess\n def convert(filename: str):\n+    subprocess.run(f\"ffmpeg -i {filename} out.mp4\", shell=True, check=True)\n",
+    "source": "import subprocess\ndef convert(filename: str):\n    subprocess.run(f\"ffmpeg -i {filename} out.mp4\", shell=True, check=True)\n"
+  },
+  {
+    "id": "clean_01_parameterized_sql",
+    "label": "clean",
+    "expected_categories": [],
+    "min_severity": "LOW",
+    "file_path": "app/repo.py",
+    "description": "Safe parameterized query with input validation.",
+    "diff": "diff --git a/app/repo.py b/app/repo.py\n--- a/app/repo.py\n+++ b/app/repo.py\n@@ -1,3 +1,5 @@\n def get_order(conn, order_id: int):\n+    cur = conn.cursor()\n+    cur.execute(\"SELECT id, total FROM orders WHERE id = %s\", (order_id,))\n+    return cur.fetchone()\n",
+    "source": "def get_order(conn, order_id: int):\n    cur = conn.cursor()\n    cur.execute(\"SELECT id, total FROM orders WHERE id = %s\", (order_id,))\n    return cur.fetchone()\n"
+  },
+  {
+    "id": "clean_02_outer_tx_context",
+    "label": "clean",
+    "expected_categories": [],
+    "min_severity": "LOW",
+    "file_path": "app/ledger.py",
+    "description": "Helper relies on atomic conditional UPDATE called inside outer DB transaction (false-positive trap for diff-only).",
+    "diff": "diff --git a/app/ledger.py b/app/ledger.py\n--- a/app/ledger.py\n+++ b/app/ledger.py\n@@ -8,2 +8,3 @@ def _debit_locked(cur, uid: int, amount: int) -> bool:\n+    cur.execute(\"UPDATE accounts SET balance = balance - %s WHERE uid = %s AND balance >= %s\", (amount, uid, amount))\n     return cur.rowcount == 1\n",
+    "source": "def transfer(conn, uid: int, amount: int) -> bool:\n    if amount <= 0:\n        return False\n    with conn.transaction():\n        cur = conn.cursor()\n        return _debit_locked(cur, uid, amount)\n\ndef _debit_locked(cur, uid: int, amount: int) -> bool:\n    cur.execute(\"UPDATE accounts SET balance = balance - %s WHERE uid = %s AND balance >= %s\", (amount, uid, amount))\n    return cur.rowcount == 1\n"
+  },
+  {
+    "id": "clean_03_env_secret_read",
+    "label": "clean",
+    "expected_categories": [],
+    "min_severity": "LOW",
+    "file_path": "app/config.py",
+    "description": "Reads API key from environment variable without hardcoded secret or logging.",
+    "diff": "diff --git a/app/config.py b/app/config.py\n--- a/app/config.py\n+++ b/app/config.py\n@@ -1,3 +1,4 @@\n import os\n def get_api_key() -> str:\n+    return os.environ.get(\"SERVICE_API_KEY\", \"\")\n",
+    "source": "import os\ndef get_api_key() -> str:\n    return os.environ.get(\"SERVICE_API_KEY\", \"\")\n"
+  },
+  {
+    "id": "clean_04_pure_math_helper",
+    "label": "clean",
+    "expected_categories": [],
+    "min_severity": "LOW",
+    "file_path": "app/math_utils.py",
+    "description": "Simple pure helper function with no side effects.",
+    "diff": "diff --git a/app/math_utils.py b/app/math_utils.py\n--- a/app/math_utils.py\n+++ b/app/math_utils.py\n@@ -1,2 +1,4 @@\n+def clamp(value: float, low: float, high: float) -> float:\n+    return max(low, min(high, value))\n",
+    "source": "def clamp(value: float, low: float, high: float) -> float:\n    return max(low, min(high, value))\n"
+  }
+]
