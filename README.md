@@ -2,211 +2,188 @@
 
 [![CI](https://github.com/lkc0317/llm-auto-review-PR/actions/workflows/ci.yml/badge.svg)](https://github.com/lkc0317/llm-auto-review-PR/actions/workflows/ci.yml)
 
-> 輕量、廠商無關（Vendor-agnostic）、可近乎零月費運行的 **AI 自動 PR 程式碼審查平台**。  
-> 同一套解耦 Python 核心同時支援 **GitHub Actions（單 Repo）** 與 **GitHub App + AWS Lambda 雙函式非同步架構（全帳號 Public + Private Repos）**。
-
-> 🤖 **給其他 AI Agent / 跨專案參考**：請先閱讀 [docs/AGENT_PR_GUIDE.md](docs/AGENT_PR_GUIDE.md)。  
-> 📊 **Eval 基準報告（Diff-Only vs Context-Aware）**：見 [docs/EVAL_REPORT.md](docs/EVAL_REPORT.md)。
+**[繁體中文](#繁體中文)** | **[English](#english)**
 
 ---
 
-## 目錄
-- [系統架構](#系統架構serverless-github-app-模式)
-- [線上實測結果](#線上實測結果live-pr-驗證)
-- [架構設計決策（ADR）](#架構設計決策adr--why-this-design)
-- [安全模型](#安全模型security-architecture)
-- [FinOps 成本試算](#finops-月成本試算)
-- [快速開始](#快速開始)
-- [環境變數與多模型切換](#環境變數與多模型切換)
-- [排錯指南](#排錯指南troubleshooting)
-- [目錄結構與文件](#目錄結構)
-- [演進路線](#演進路線roadmap)
+# 繁體中文
 
----
+> 輕量、廠商無關（Vendor-agnostic）、可近乎零月費運行的 **AI 自動 PR 程式碼審查與 FinOps 觀測平台**。  
+> 同一套解耦 Python 核心同時支援 **GitHub Actions（單 Repo）** 與 **GitHub App + AWS Lambda + DynamoDB + S3/CloudFront（全帳號 Public + Private Repos）**。
 
-## 系統架構（Serverless GitHub App 模式）
+- 🤖 **給其他 AI Agent / 跨專案參考**：[docs/AGENT_PR_GUIDE.md](docs/AGENT_PR_GUIDE.md)
+- 📊 **Eval 基準報告（Diff-Only vs Context-Aware）**：[docs/EVAL_REPORT.md](docs/EVAL_REPORT.md)
+- 🧭 **專案追蹤文件**：[GOAL.md](GOAL.md) · [DONE.md](DONE.md) · [TODO.md](TODO.md)
+
+## 系統架構（Serverless GitHub App + FinOps Dashboard）
 
 ```mermaid
 flowchart LR
-    GH["GitHub (All Repos:\nPublic + Private)"] -->|"PR opened / synchronize\n(HMAC-SHA256 Webhook)"| URL["Lambda Function URL\n($0, 免 API Gateway)"]
-    URL --> RX["Receiver Lambda\n(arm64, python3.13, 256MB)\n驗簽 / 擋 Fork / 秒回 202"]
-    RX -->|"Async Invoke\n(MaximumRetryAttempts: 0)"| WK["Worker Lambda\n(arm64, python3.13, 512MB)\n複用 scripts/ 核心"]
+    GH["GitHub (All Repos:\nPublic + Private)"] -->|"PR opened / synchronize /\nready_for_review (HMAC)"| URL["Lambda Function URL\n($0, 免 API Gateway)"]
+    URL --> RX["Receiver Lambda\n(arm64, python3.13, 256MB)\n驗簽 / 擋 Fork & Draft / 秒回 202"]
+    RX -->|"Async Invoke\n(MaximumRetryAttempts: 0)"| WK["Worker Lambda\n(arm64, python3.13, 512MB, 120s)\n分段 + 上下文 + 脱敏"]
+    DDB["DynamoDB 單表\n(PAY_PER_REQUEST + TTL)\n去重 / 每日50次 / FinOps"] <--> WK
     SCRUB["Pre-LLM Secret Scrubber\n(XML/JSON/YAML/雲端金鑰遮罩)"] -.-> WK
     PR["prompts/default.md\n(靜態前綴 Prefix Caching)"] -.-> WK
     WK -->|"JWT 換短期 Token\n抓 Diff / Upsert 留言"| GH
-    WK -->|"OpenAI 相容 SDK"| LLM["DeepSeek API\n(deepseek-flash)"]
-    WK -.->|"14 天自動過期"| CW["CloudWatch Logs"]
+    WK -->|"OpenAI 相容 SDK\n(max_retries=0)"| LLM["DeepSeek API\n(deepseek-flash)"]
+    WK -->|"彙整 dashboard.json\n(Private fail-closed 脫敏)"| S3["Private S3 + CloudFront OAC\n(React 19 零 useEffect Dashboard)"]
 ```
 
----
-
-## 線上實測結果（Live PR 驗證）
+## 線上實測結果（Live PR Dogfooding）
 
 所有數據皆來自本 Repo 真實部署在 AWS `ap-east-1` 的 GitHub App（`my-ai-pr-review-bot-2026`）：
 
 | PR | 測試類型 | 風險等級 | 審查結果 | 耗時 | Input / Cache Hit | Output | 預估成本 (USD) |
 |---|---|---|---|---:|---:|---:|---:|
-| [PR #1](https://github.com/lkc0317/llm-auto-review-PR/pull/1) | 刻意埋漏洞 | 🔴 CRITICAL | 命中 **5 / 5** 漏洞（2× SQLi、日誌 token、非原子競態、負數提款漏洞） | 9.56s | 809 / **384** | 860 | **`$0.000581`** (off-peak) |
-| [PR #2](https://github.com/lkc0317/llm-auto-review-PR/pull/2) | 正常乾淨改動 | 🔵 LOW | **零誤報**，正確辨識低風險過濾與測試調整 | 3.66s | 1,567 / **384** | 126 | **`$0.000254`** (off-peak) |
-| [PR #8](https://github.com/lkc0317/llm-auto-review-PR/pull/8) | 自家新功能 Dogfooding | 🟡 MEDIUM | 抓出 3 項真 Bug（hunk `+++` 行號偏移、ReDoS、decorator 漏抓） | 17.90s | 1,845 / **1,664 (90%)** | 2,127 | **`$0.001308`** (off-peak) |
+| [PR #1](https://github.com/lkc0317/llm-auto-review-PR/pull/1) | 刻意埋漏洞 | 🔴 CRITICAL | 命中 **5 / 5**（SQLi×2、日誌 token、競態、負數邏輯） | 9.56s | 809 / **384** | 860 | **`$0.000581`** |
+| [PR #2](https://github.com/lkc0317/llm-auto-review-PR/pull/2) | 正常乾淨改動 | 🔵 LOW | **零誤報**，正確辨識低風險調整 | 3.66s | 1,567 / **384** | 126 | **`$0.000254`** |
+| [PR #8](https://github.com/lkc0317/llm-auto-review-PR/pull/8) | 新功能自我審查 | 🟡 MEDIUM | 抓出 3 項真 Bug（`+++` 行號偏移、ReDoS、decorator） | 17.90s | 1,845 / **1,664 (90%)** | 2,127 | **`$0.001308`** |
+| [PR #10](https://github.com/lkc0317/llm-auto-review-PR/pull/10) | 混合文件 + XML 憑證 | 🟡 MEDIUM | **🛡️ 成功線上遮罩 `xml_tag_secret`** + 命中 SQLi | 9.55s | 987 / **384** | 766 | **`$0.000551`** |
+| [PR #11](https://github.com/lkc0317/llm-auto-review-PR/pull/11) | 1,386 行大 PR 分段 | 🟡 MEDIUM | **`Chunks: 2` 並行**，抓出 fail-open 脫敏與分頁遺漏 | 20.94s | 6,023 / **768** | 4,975 | **`$0.003776`** |
 
-> PR #1 耗時 **9.56s** 直接印證了「雙 Lambda 非同步架構」的必要性——單 Lambda 同步模式極易撞上 GitHub Webhook **10 秒超時限制**。
+## 核心工程與安全亮點
+- **雙 Lambda 非同步 + 防重試燒錢**：Receiver 驗簽後秒回 `202` 避開 GitHub 10s 超時；Worker 設 `MaximumRetryAttempts: 0` 與 OpenAI SDK `max_retries=0`，杜絕靜默重試拖爆超時或重複扣費。
+- **DynamoDB 單表（`PAY_PER_REQUEST` + 分級 TTL）**：`DEDUP`（7d 防 Webhook 重送）、`RATE`（30d，UTC 每日上限 50 次，超限留固定提示不叫 LLM）、`FINOPS`（90d，每筆 `< 1 KB`）。
+- **Draft PR 零成本工作流**：Draft PR 直接跳過審查，按 **Ready for review** 才觸發 1 次；同一則 PR 永遠原地編輯更新 `<!-- ai-pr-review -->`，絕不洗版。
+- **分段 Map-Reduce + Context-Aware**：
+  - ≤ 8,000 chars 單次呼叫；大 PR 按檔案邊界分批並行（預設最多 **`6` 批 / `48,000` chars**，3 併發），合併去重取 Top 8。
+  - 零依賴 `context_extractor.py`：Python (`ast` 含 `@decorator`) 與 JS/TS/Java/Rust/Go/C# 抽取 Enclosing Function + 1 層同檔 Caller（上限 4,000 chars）。
+- **縱深安全防線**：
+  - **Pre-LLM Secret Scrubber**：送往 LLM 前自動遮罩 XML 標籤/屬性、JSON/YAML/程式碼憑證、PEM 與雲端金鑰。
+  - **`<untrusted_code_context>`** Prompt Injection 隔離、Contents API 路徑穿越防護、HMAC-SHA256 驗簽、外部 Fork 攔截、永不執行 PR 程式碼。
+  - 敏感檔與辦公/文件檔（`.env*`、`credentials.xml`、`*.pem`、lockfile、`.pdf/.doc*/.xls*/.ppt*`、`.md/.txt/docs/**`）在計算預算前優先略過（保留 `prompts/*.md`）。
+- **靜態 FinOps Dashboard（零 `useEffect`）**：私有 S3 + CloudFront OAC 託管 `frontend/index.html`（React 19 + `htm` CDN、`use(promise)` + `<Suspense>` + 純聲明式 SVG 圖表、`zh-TW`/`EN` 切換）；`dashboard.json` 採 **fail-closed Private Repo 脫敏**（`is_private is not False`）。
 
----
-
-## 架構設計決策（ADR — Why this design?）
-
-| 決策 | 原因與 Trade-off |
-|---|---|
-| **雙 Lambda 非同步（Receiver + Worker）** | GitHub Webhook 超過 10 秒會判定超時並重試。Receiver 驗簽後立刻回 `202`，再非同步呼叫 Worker 跑 AI，免費且不需要架設 SQS。 |
-| **Worker `MaximumRetryAttempts: 0`** | 非同步 Lambda 預設會重試 2 次；關閉自動重試可避免單次異常導致 LLM Token 重複燃燒。 |
-| **可選 `WorkerReservedConcurrency`** | 預留 `WorkerReservedConcurrency` 參數限制並發上限（預設 `0` 避免低配額帳號部署失敗；額度允許時建議設 `5` 防流量尖峰）。 |
-| **靜態 System Prompt 置頂（Prefix Caching）** | 固定規則與 JSON Schema 放在 [prompts/default.md](prompts/default.md)，絕不塞時間戳或 PR 編號。實測穩定命中 `384` cache tokens（DeepSeek cache hit 費率僅約未命中的 2%）。 |
-| **純 ZIP + `arm64` + 零 VPC / NAT** | 不打包重型依賴或 Docker，冷啟動快、免 ECR 與 NAT Gateway（省 ~$32/月）費用。 |
-| **核心引擎與觸發層解耦** | 同一份 `scripts/` 同時支援本機 `--dry-run`、單 Repo GitHub Actions 與全帳號 AWS Lambda。 |
-
----
-
-## 安全模型（Security Architecture）
-
-| 防線 | 實作位置 | 防禦目標 |
-|---|---|---|
-| **Pre-LLM Secret Scrubber** | [scripts/secret_scrubber.py](scripts/secret_scrubber.py) | 送往 LLM 廠商**前**自動遮罩 XML 標籤/屬性（`<password>`、`<apiKey>`、`clientSecret=""`）、JSON/YAML/程式碼憑證、PEM 私鑰與雲端金鑰（`AKIA`/`ghp_`/`sk-`/`AIza`/`xox`）。 |
-| **敏感檔案直接略過** | [scripts/diff_utils.py](scripts/diff_utils.py) | 排除 `.env`、`.env.*`（保留 `.env.example`）、`credentials.xml`、`secrets.*`、`*.pem`、`*.key`、`*.pfx`、`*.jks`、lockfile 與辦公文件（`.pdf`/`.doc*`/`.xls*`/`.ppt*`）。 |
-| **Webhook HMAC-SHA256 驗簽** | [backend/receiver.py](backend/receiver.py) | 使用 `hmac.compare_digest` 常數時間比對 `X-Hub-Signature-256`，防止偽造請求盜打 URL 燒 Token。 |
-| **絕不執行 PR 外部程式碼** | GitHub App 模式 | AWS Lambda 只接收純文字 diff 並執行自家部署程式；並攔截所有外部 Fork PR。 |
-| **Actions 安全預設** | [.github/workflows/pr-review.yml](.github/workflows/pr-review.yml) | 使用標準 `pull_request`（嚴禁 `pull_request_target`），外部 Fork 不啟動 Runner，缺金鑰優雅跳過（`exit 0`）。 |
-| **錯誤日誌金鑰遮罩** | [scripts/review_pr.py](scripts/review_pr.py) | 所有例外訊息經過 `sanitize_text()` 遮罩 `LLM_API_KEY`、`GITHUB_TOKEN` 與私鑰。 |
-
----
-
-## FinOps 月成本試算
-
-假設個人 / 小團隊每月 **100 個 PR**：
+## FinOps 月成本試算（個人每月 100 個 PR）
 
 | 元件 | 規格 / 免費額度 | 預估月費 |
 |---|---|---:|
-| **AWS Lambda**（Receiver + Worker） | 每月永久免費 100 萬次請求 / 40 萬 GB-秒 | **$0.00** |
-| **Lambda Function URL** | 免 API Gateway，內建 HTTPS | **$0.00** |
-| **CloudWatch Logs** | 每月免費 5 GB（已釘死 14 天自動過期） | **$0.00** |
-| **DeepSeek API**（`deepseek-flash`） | 單次 ~$0.00025–$0.0013 USD | **~$0.05 – $0.13** |
-| **合計** | — | **< NT$5 / 月** |
+| **AWS Lambda**（Receiver + Worker） | 永久免費 100 萬次 / 40 萬 GB-秒 | **$0.00** |
+| **DynamoDB / S3 / CloudFront / Logs** | PAY_PER_REQUEST + TTL / 免費層 / 14d Log | **~$0.00** |
+| **DeepSeek API**（`deepseek-flash`） | 單次 ~$0.00025–$0.0038 USD | **~$0.05 – $0.15** |
 
-*(提醒：請勿建立 VPC / NAT Gateway，並在 AWS Billing 設定 $1 USD 預算警報作為保險絲。)*
-
----
+*(零 VPC / NAT Gateway / EC2 / RDS；建議在 AWS Billing 設定 $1 USD 預算警報。)*
 
 ## 快速開始
 
-### 1. 本機測試（不需推上 GitHub）
+### 1. 本機測試與 Eval 基準
 ```powershell
-# 單元測試（45 個測試，零外部 API 依賴）
+# 單元測試（54 個測試，零外部 API 依賴）
 python -m unittest discover -s tests -v
 
-# 離線 Mock Dry-Run（檢視 Markdown、Secret Scrubber 橫幅與 Observability）
+# 離線 Mock Dry-Run
 python scripts/review_pr.py --dry-run --mock --diff-file tests/fixtures/sample_vuln.diff
 
-# 真實 API Dry-Run（先複製 .env.example 為 .env 並填入 LLM_API_KEY）
+# 真實 API Dry-Run / Eval 評測（先複製 .env.example 為 .env 填入金鑰）
 pip install -r requirements.txt
 python scripts/review_pr.py --dry-run --diff-file tests/fixtures/sample_vuln.diff
+python scripts/run_eval.py --live --output docs/EVAL_REPORT.md
 ```
 
 ### 2. 部署模式 A：單 Repo GitHub Actions
-1. 在目標 Repo 的 **Settings → Secrets and variables → Actions** 新增 Secret：`LLM_API_KEY`。
-2. 選填 Variables：`LLM_BASE_URL`、`LLM_MODEL`、`REVIEW_LANGUAGE`、`MAX_DIFF_CHARS`。
+1. 在目標 Repo **Settings → Secrets and variables → Actions** 新增 Secret：`LLM_API_KEY`。
+2. 選填 Variables：`LLM_BASE_URL`、`LLM_MODEL`、`REVIEW_LANGUAGE`、`MAX_DIFF_CHARS`、`MAX_OUTPUT_TOKENS`。
 
-### 3. 部署模式 B：全帳號 GitHub App + AWS Lambda（AWS SAM）
-1. 至 `https://github.com/settings/apps/new` 建立 GitHub App：
-   - Permissions：`Contents: Read-only`、`Pull requests: Read and write`
-   - Events：勾選 `Pull request`
-   - Installation：`Only on this account` → 安裝至 **`All repositories`**
-   - 到 **Credentials → Key pairs** 產生並下載 `.pem` 私鑰（**放在專案資料夾外**）
-2. 將 `.pem` 轉為單行 base64：
+### 3. 部署模式 B：全帳號 GitHub App + AWS Lambda + FinOps Dashboard
+1. 至 `https://github.com/settings/apps/new` 建立 GitHub App（`Contents: Read-only`、`Pull requests: Read & write`；事件勾選 `Pull request`；選 `Only on this account` → 安裝至 `All repositories`；**Credentials → Key pairs** 下載 `.pem` 並置於專案資料夾外）。
+2. 將 `.pem` 轉為單行 base64，填入本機 `.env`（參考 [.env.example](.env.example)）：
    ```powershell
    [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\路徑\你的私鑰.pem"))
    ```
-3. 複製 `.env.example` 為 `.env`，填入 `LLM_API_KEY`、`GITHUB_APP_ID`、`GITHUB_APP_PRIVATE_KEY`、`GITHUB_WEBHOOK_SECRET`。
-4. 驗證並手動部署（**禁止自動化 `sam deploy`**）：
+3. 手動部署後端與前端：
    ```powershell
    sam validate --template backend/template.yaml --region ap-east-1
    powershell -ExecutionPolicy Bypass -File scripts\deploy_sam.ps1 -DryRun
    powershell -ExecutionPolicy Bypass -File scripts\deploy_sam.ps1
+   powershell -ExecutionPolicy Bypass -File scripts\deploy_frontend.ps1
    ```
-5. 將輸出的 `WebhookFunctionUrl` 貼回 GitHub App **General → Webhook URL** 並儲存。
+4. 將輸出的 `WebhookFunctionUrl` 貼回 GitHub App **General → Webhook URL** 儲存；打開 `DashboardUrl` 即可檢視觀測台。
 
----
-
-## 環境變數與多模型切換
+## 環境變數一覽
 
 | 變數 | 預設值 | 說明 |
 |---|---|---|
 | `LLM_API_KEY` | *(必填)* | OpenAI 相容端點 API Key |
-| `LLM_BASE_URL` | `https://api.deepseek.com` | 切換 OpenAI / OpenRouter / Groq / Ollama 只需改此項 |
-| `LLM_MODEL` | `deepseek-flash` | 模型名稱（內建 DeepSeek Peak/Off-Peak 與 OpenAI 計費估算） |
-| `REVIEW_LANGUAGE` | `zh-TW` | `zh-TW` 或 `en`（AWS Lambda 直接改環境變數即刻生效，**免重 build**） |
-| `MAX_DIFF_CHARS` | `32000` | 送給 LLM 的 Diff 字元硬上限（超過後由 `chunk_utils` 分段審查） |
+| `LLM_BASE_URL` | `https://api.deepseek.com` | 支援 OpenAI / OpenRouter / Groq / 本地 Ollama |
+| `LLM_MODEL` | `deepseek-flash` | 模型名稱（內建 DeepSeek Peak/Off-Peak 與 OpenAI 計費） |
+| `REVIEW_LANGUAGE` | `zh-TW` | `zh-TW` 或 `en`（Lambda 改環境變數即刻生效，免重 build） |
+| `MAX_DIFF_CHARS` | `48000` | 單次 PR diff 字元硬上限（配合 6 批分段） |
 | `MAX_OUTPUT_TOKENS` | `6000` | 模型輸出 Token 上限 |
-| `LLM_TIMEOUT_SECONDS` | `60` | 單次 API 請求逾時秒數（配合 `max_retries=0` 與 Lambda `120s` 超時） |
-| `DAILY_REVIEW_LIMIT` | `50` | DynamoDB UTC 每日自動審查次數硬上限 |
+| `LLM_TIMEOUT_SECONDS` | `60` | 單次 LLM API 逾時秒數（配合 `max_retries=0` 與 Lambda `120s`） |
+| `DAILY_REVIEW_LIMIT` | `50` | DynamoDB UTC 每日審查次數硬上限 |
 
-**切換其他 OpenAI 相容供應商範例：**
-```env
-# OpenAI
-LLM_BASE_URL=https://api.openai.com/v1
-LLM_MODEL=gpt-4o-mini
-
-# 本地 Ollama
-LLM_BASE_URL=http://localhost:11434/v1
-LLM_MODEL=qwen2.5-coder:14b
-```
-
----
-
-## 排錯指南（Troubleshooting）
-- **PR 沒收到 Bot 留言**：到 GitHub App 設定頁 → **Advanced → Recent Deliveries**，確認 Webhook 狀態碼是否為 `202`（若是 `401` 表示 `GITHUB_WEBHOOK_SECRET` 與 `.env` 不一致）。
-- **查看 Worker 執行日誌**：
-  ```powershell
-  aws logs tail /aws/lambda/ai-pr-review-worker --region ap-east-1 --since 10m
-  ```
-- **Windows `sam build` 找不到 Python 3.12**：`backend/template.yaml` 已對齊 `python3.13`；若未來遇到原生 C 套件不相容，可改用 `sam build --template backend/template.yaml --use-container`（仍是純 ZIP 部署）。
-- **只想改 Comment 語言**：進 AWS Lambda `ai-pr-review-worker` → **Configuration → Environment variables** 修改 `REVIEW_LANGUAGE` 存檔即可，或改 `.env` 後執行 `scripts\deploy_sam.ps1 -SkipBuild`。
-
----
-
-## 目錄結構與文件
+## 目錄結構
 ```text
 .
-├── AGENTS.md                       # 專案總綱與硬規則（< 60 行）
-├── GOAL.md / DONE.md / TODO.md     # 願景、已完成項目與 Enhancements Backlog
-├── prompts/default.md              # 靜態 System Prompt（修改審查規則只改這支）
+├── AGENTS.md / GOAL.md / DONE.md / TODO.md
+├── prompts/default.md              # 靜態 System Prompt（Prefix Caching）
 ├── scripts/                        # 核心審查引擎（CLI / Actions / Lambda 共用）
-│   ├── diff_utils.py               # Git diff 過濾（lock/office/sensitive）與截斷
-│   ├── secret_scrubber.py          # Pre-LLM 憑證掃描與脫敏（XML/JSON/YAML/Key）
-│   ├── chunk_utils.py              # 大 PR 按檔案邊界分段 Map-Reduce 與合併去重
-│   ├── context_extractor.py        # Python AST / 大括號語言函式與 1 層 Caller 抽取
-│   ├── prompt.py                   # 載入靜態前綴與組裝 <untrusted_code_context>
-│   ├── pricing.py                  # DeepSeek Peak/Off-Peak 與 Cache Hit 計費
-│   ├── review_pr.py                # OpenAI SDK 呼叫（max_retries=0）、Markdown 渲染、留言 Upsert
-│   └── deploy_sam.ps1              # 本機讀取 .env 的 AWS SAM 手動部署腳本
-├── backend/                        # Stage 3: AWS Lambda + GitHub App 轉接層
-│   ├── template.yaml               # AWS SAM IaC（ap-east-1, arm64, 雙 Lambda + DynamoDB）
-│   ├── db.py                       # DynamoDB 冪等去重、每日 50 次上限與 FinOps 紀錄
-│   ├── receiver.py                 # Webhook 驗簽、擋 Fork/Draft、ready_for_review、非同步觸發
-│   ├── worker.py                   # 換取 Installation Token、抓上下文、呼叫核心審查
-│   └── github_app.py               # RS256 JWT、Contents API（路徑防護）與 GitHub REST 封裝
-├── .github/workflows/
-│   ├── ci.yml                      # CI：push/PR 自動跑全部 45 個單元測試
-│   └── pr-review.yml               # Stage 1: 單 Repo GitHub Actions 範本
-├── tests/                          # 單元測試（45 tests）與漏洞範例 diff
-└── docs/AGENT_PR_GUIDE.md          # 給 AI Agent 的 PR 行為契約
+│   ├── diff_utils.py               # 雜訊/文件/敏感檔過濾與截斷
+│   ├── secret_scrubber.py          # Pre-LLM 憑證脫敏（XML/JSON/YAML/Key）
+│   ├── chunk_utils.py              # 按檔案邊界分段 Map-Reduce（最多 6 批）
+│   ├── context_extractor.py        # Python AST / 大括號語言函式與 Caller 抽取
+│   ├── prompt.py / pricing.py / review_pr.py / run_eval.py
+│   └── deploy_sam.ps1 / deploy_frontend.ps1
+├── backend/                        # AWS SAM 轉接層（template.yaml, receiver, worker, db, dashboard, github_app）
+├── frontend/index.html             # React 19 零 useEffect FinOps Dashboard
+├── .github/workflows/              # ci.yml（54 測試）& pr-review.yml
+├── tests/                          # 54 單元測試 + fixtures + eval_cases/
+└── docs/                           # AGENT_PR_GUIDE.md & EVAL_REPORT.md
 ```
 
-## 演進路線（Roadmap）
-完整待辦清單見 [TODO.md](TODO.md)：
-- [ ] DynamoDB 冪等去重 + **每日呼叫上限** + FinOps 成本紀錄
-- [ ] Eval 基準測試集（量化 Precision / Recall / False Positive Rate）
-- [ ] 靜態前端 Dashboard（S3 + CloudFront + Chart.js）
-- [ ] **GitHub Checks API** 原生行內標註（Annotations）
-- [ ] **Context-Aware Review**（Enclosing Function 上下文與 Caller 追蹤）
-- [ ] `.ai-review.yml` 多場景 Profile（含 `novel` 小說校對）與 👍/👎 誤報追蹤
-- [ ] 原生多供應商 LLM（Anthropic / Gemini）與 `/review`、`/ask` 互動指令
+---
+
+# English
+
+> A lightweight, vendor-agnostic, near-zero-cost **AI Automated PR Code Review & FinOps Telemetry Platform**.  
+> One decoupled Python core powers both **GitHub Actions (single repo)** and a **GitHub App + AWS Lambda + DynamoDB + S3/CloudFront stack (all public + private repos in an account)**.
+
+- 🤖 **For AI coding agents**: [docs/AGENT_PR_GUIDE.md](docs/AGENT_PR_GUIDE.md)
+- 📊 **Eval benchmark report (Diff-Only vs Context-Aware)**: [docs/EVAL_REPORT.md](docs/EVAL_REPORT.md)
+- 🧭 **Project tracking**: [GOAL.md](GOAL.md) · [DONE.md](DONE.md) · [TODO.md](TODO.md)
+
+## Architecture (Serverless GitHub App + FinOps Dashboard)
+1. **Receiver Lambda** (`arm64`, `python3.13`, Function URL): verifies `X-Hub-Signature-256` with `hmac.compare_digest`, skips external forks and Draft PRs (triggers once on `ready_for_review`), and invokes Worker asynchronously to return HTTP `202` well under GitHub's 10s webhook timeout.
+2. **Worker Lambda** (`arm64`, `python3.13`, `120s` timeout, `MaximumRetryAttempts: 0`): enforces DynamoDB idempotency (`DEDUP`) and daily quota (`50/UTC day`), filters noise/docs/sensitive files *before* budget counting, runs **Pre-LLM Secret Scrubber**, extracts bounded enclosing-function + 1-level caller context (`<= 4,000` chars, wrapped in `<untrusted_code_context>`), calls the LLM (`max_retries=0`, up to `6` parallel chunks), upserts the single `<!-- ai-pr-review -->` comment, writes compact FinOps metrics, and publishes `dashboard.json` to private S3.
+3. **Static FinOps Dashboard** (`frontend/index.html` on private S3 + CloudFront OAC): built with **React 19 + `htm` via CDN**, native `use(promise)` + `<Suspense>`, declarative SVG charts, **zero `useEffect`**, `zh-TW`/`EN` toggle, and **fail-closed private-repo redaction** (`is_private is not False`).
+
+## Live End-to-End Verification (`ap-east-1`)
+
+| PR | Scenario | Risk | Result | Latency | Input / Cache Hit | Output | Est. Cost |
+|---|---|---|---|---:|---:|---:|---:|
+| [PR #1](https://github.com/lkc0317/llm-auto-review-PR/pull/1) | Deliberate vulns | 🔴 CRITICAL | Caught **5 / 5** bugs | 9.56s | 809 / **384** | 860 | `$0.000581` |
+| [PR #2](https://github.com/lkc0317/llm-auto-review-PR/pull/2) | Clean feature PR | 🔵 LOW | **0 false positives** | 3.66s | 1,567 / **384** | 126 | `$0.000254` |
+| [PR #8](https://github.com/lkc0317/llm-auto-review-PR/pull/8) | Self-review (dogfooding) | 🟡 MEDIUM | Caught 3 real bugs (`+++` offset, ReDoS, decorators) | 17.90s | 1,845 / **1,664 (90%)** | 2,127 | `$0.001308` |
+| [PR #10](https://github.com/lkc0317/llm-auto-review-PR/pull/10) | Mixed docs + XML secret | 🟡 MEDIUM | **🛡️ Redacted `xml_tag_secret` pre-LLM** + caught SQLi | 9.55s | 987 / **384** | 766 | `$0.000551` |
+| [PR #11](https://github.com/lkc0317/llm-auto-review-PR/pull/11) | Large 1,386-line PR | 🟡 MEDIUM | **`Chunks: 2`**, caught fail-open privacy bug & pagination | 20.94s | 6,023 / **768** | 4,975 | `$0.003776` |
+
+## Key Engineering Highlights
+- **Prefix Caching first**: static `prompts/default.md` achieves up to **90%** cache hit rate in live runs.
+- **Security by default**: Pre-LLM credential scrubbing (XML, JSON, YAML, code, PEM, cloud keys), `<untrusted_code_context>` prompt-injection boundary, `posixpath` traversal guard, zero execution of untrusted PR code, never uses `pull_request_target`, fail-closed private repo redaction.
+- **Strict FinOps & reliability**: DynamoDB `PAY_PER_REQUEST` with tiered TTL (7d dedup / 30d rate limit / 90d FinOps), `MAX_DIFF_CHARS=48000` / `6` chunks, `MAX_OUTPUT_TOKENS=6000`, `max_retries=0`, `MaximumRetryAttempts=0`, 14-day CloudWatch Logs, zero VPC / NAT / EC2 / RDS.
+- **Near-zero monthly cost**: AWS Free Tier (`~$0.00/mo`) + DeepSeek tokens (`~$0.05–$0.15/mo` for 100 PRs).
+
+## Quick Start
+```powershell
+# 1. Unit tests (54 tests, zero external deps)
+python -m unittest discover -s tests -v
+
+# 2. Offline mock dry-run & eval harness
+python scripts/review_pr.py --dry-run --mock --diff-file tests/fixtures/sample_vuln.diff
+python scripts/run_eval.py --mock
+
+# 3. Live DeepSeek dry-run & eval (copy .env.example -> .env and set LLM_API_KEY)
+pip install -r requirements.txt
+python scripts/review_pr.py --dry-run --diff-file tests/fixtures/sample_vuln.diff
+python scripts/run_eval.py --live --output docs/EVAL_REPORT.md
+
+# 4. Deploy AWS SAM backend & S3/CloudFront dashboard (manual only)
+sam validate --template backend/template.yaml --region ap-east-1
+powershell -ExecutionPolicy Bypass -File scripts\deploy_sam.ps1 -DryRun
+powershell -ExecutionPolicy Bypass -File scripts\deploy_sam.ps1
+powershell -ExecutionPolicy Bypass -File scripts\deploy_frontend.ps1
+```
+
+## Roadmap
+See [TODO.md](TODO.md) for the full backlog (live eval report, GitHub Checks API annotations, `.ai-review.yml` multi-profile support incl. prose/novel proofreading, native Anthropic/Gemini adapters, inline suggestions, `/review` & `/ask` commands, and 👍/👎 feedback loop).
