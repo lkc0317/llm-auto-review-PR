@@ -51,7 +51,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     pr_number = int(event.get("pr_number") or 0)
     installation_id = int(event.get("installation_id") or 0)
     head_sha = str(event.get("head_sha") or "").strip()
-    is_private = event.get("is_private") is True
+    is_private = event.get("is_private") is not False
     if not (repo and pr_number and installation_id):
         return {"status": "skipped", "reason": "invalid_job_payload"}
 
