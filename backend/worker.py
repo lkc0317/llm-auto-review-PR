@@ -8,14 +8,14 @@ from typing import Any
 from backend.dashboard import publish_dashboard_json
 from backend.db import (
     DEFAULT_DAILY_REVIEW_LIMIT,
-    _get_table,
     check_and_increment_daily_limit,
     claim_review_dedup,
+    get_table,
     record_finops,
 )
 from backend.github_app import fetch_file_content, fetch_pr_diff, get_installation_token
 from scripts.context_extractor import build_context_block
-from scripts.diff_utils import filter_and_truncate_diff
+from scripts.diff_utils import filter_and_truncate_diff, is_doc_path
 from scripts.review_pr import (
     COMMENT_MARKER,
     DEFAULT_BASE_URL,
@@ -28,11 +28,6 @@ from scripts.review_pr import (
     sanitize_text,
     upsert_pr_comment,
 )
-
-
-def _is_doc_only_path(path: str) -> bool:
-    lower = path.replace("\\", "/").lower()
-    return lower.endswith(".md") or lower.endswith(".txt") or lower.startswith("docs/") or "/docs/" in lower
 
 
 def _render_daily_limit_message(limit: int, language: str = "zh-TW") -> str:
@@ -56,7 +51,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     pr_number = int(event.get("pr_number") or 0)
     installation_id = int(event.get("installation_id") or 0)
     head_sha = str(event.get("head_sha") or "").strip()
-    is_private = bool(event.get("is_private", False))
+    is_private = event.get("is_private") is not False
     if not (repo and pr_number and installation_id):
         return {"status": "skipped", "reason": "invalid_job_payload"}
 
@@ -91,7 +86,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
         if not diff_result.included_files:
             return {"status": "skipped", "reason": "no_reviewable_files"}
-        if all(_is_doc_only_path(p) for p in diff_result.included_files):
+        if all(is_doc_path(p) for p in diff_result.included_files):
             print(f"[ai-pr-review-worker] Pure docs PR skipped: {repo}#{pr_number}")
             return {"status": "skipped", "reason": "docs_only"}
 
@@ -145,7 +140,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             table_name = os.environ.get("REVIEW_TABLE_NAME", "").strip()
             if bucket_name and table_name:
                 publish_dashboard_json(
-                    table=_get_table(table_name),
+                    table=get_table(table_name),
                     bucket_name=bucket_name,
                     daily_used=current_count,
                     daily_limit=daily_limit,

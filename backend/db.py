@@ -24,7 +24,7 @@ DEFAULT_DAILY_REVIEW_LIMIT = 50
 _dynamodb_resource: Any = None
 
 
-def _get_table(table_name: str) -> Any:
+def get_table(table_name: str) -> Any:
     global _dynamodb_resource
     if _dynamodb_resource is None:
         import boto3
@@ -66,7 +66,7 @@ def claim_review_dedup(
     if table is None and not name:
         return True
 
-    tbl = table or _get_table(name)
+    tbl = table or get_table(name)
     now = int(now_ts if now_ts is not None else time.time())
     try:
         tbl.put_item(
@@ -104,7 +104,7 @@ def check_and_increment_daily_limit(
     if table is None and not name:
         return True, 0
 
-    tbl = table or _get_table(name)
+    tbl = table or get_table(name)
     date_str = _utc_date_str(now_utc)
     now = int(now_ts if now_ts is not None else time.time())
     safe_limit = max(0, int(limit))
@@ -158,7 +158,7 @@ def record_finops(
     if table is None and not name:
         return False
 
-    tbl = table or _get_table(name)
+    tbl = table or get_table(name)
     date_str = _utc_date_str(now_utc)
     now = int(now_ts if now_ts is not None else time.time())
     sha_short = (head_sha or "unknown")[:12]
