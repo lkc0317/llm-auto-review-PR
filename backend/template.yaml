@@ -2,7 +2,7 @@
 #
 # Free-tier red lines (aligned with proj fc proclub scout):
 #   * NO VPC / NAT Gateway / EC2 / RDS anywhere in this template.
-#   * Pure ZIP deployment on arm64 Python 3.12 (no Docker required).
+#   * Pure ZIP deployment on arm64 Python 3.13 (no Docker required).
 #   * CloudWatch Logs retention is pinned to 14 days per function.
 #   * Deployment is manual only: `sam validate` / `sam build` are safe,
 #     `sam deploy --guided` must be run by a human — never automated.

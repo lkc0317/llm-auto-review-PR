@@ -96,10 +96,6 @@ _COMPILED_RULES: list[tuple[str, re.Pattern[str], str]] = [
 ]
 
 
-def _is_already_redacted(text: str) -> bool:
-    return REDACTED_PLACEHOLDER in text
-
-
 def scrub_secrets(text: str) -> ScrubResult:
     """Redact likely hardcoded credentials in diff text before calling an LLM."""
     if not text:

@@ -163,7 +163,7 @@ def _is_binary_section(section_text: str) -> bool:
     return "GIT binary patch" in section_text or "\nBinary files " in section_text
 
 
-def filter_and_truncate_diff(raw_diff: str, max_chars: int = 12000) -> DiffResult:
+def filter_and_truncate_diff(raw_diff: str, max_chars: int = 48000) -> DiffResult:
     """Filter noise files and enforce a hard character cap with explicit metadata."""
     sections = parse_diff_sections(raw_diff)
     included_chunks: list[str] = []
